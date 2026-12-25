@@ -333,13 +333,16 @@ async function openDataViewer(convId,language,status){
 
 $('#dataViewerDownload').onclick=()=>{
   if(!_viewerData)return;
-  const q=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return'"'+s.replace(/"/g,'""')+'"'};
-  const csv='\ufeff'+_viewerData.csvRows.map(r=>r.map(q).join(',')).join('\n');
-  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
-  const url=URL.createObjectURL(blob);
-  const a=document.createElement('a');
-  a.href=url;a.download=_viewerData.convId+'_data.csv';
-  document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url)};
+  const wb=XLSX.utils.book_new();
+  const ws=XLSX.utils.aoa_to_sheet(_viewerData.csvRows);
+  // Auto column widths
+  if(_viewerData.csvRows.length){
+    const colW=_viewerData.csvRows[0].map((_,i)=>{
+      let max=0;_viewerData.csvRows.forEach(r=>{const v=String(r[i]??'');if(v.length>max)max=v.length});
+      return{wch:Math.min(max+2,50)}});
+    ws['!cols']=colW}
+  XLSX.utils.book_append_sheet(wb,ws,'Segment Data');
+  XLSX.writeFile(wb,_viewerData.convId+'_data.xlsx')};
 
 $('#dataViewerClose').onclick=()=>{$('#dataViewer').style.display='none'};
 
@@ -794,12 +797,19 @@ $('#previewDataBtn').onclick=()=>{
 
 $('#previewDownloadCsv').onclick=()=>{
   if(!currentConvId||!segs.length)return;
-  const r=buildRecord(),csv=buildCsv(r);
-  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
-  const url=URL.createObjectURL(blob);
-  const a=document.createElement('a');
-  a.href=url;a.download=currentConvId+'_preview.csv';
-  document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url)};
+  const r=buildRecord();
+  // Build Excel from preview data
+  const headers=['Segment #','Start','End','Duration','Speaker','Emotion','Transcript'];
+  const rows=[headers];
+  r.segments.forEach(seg=>{
+    seg.speakers.forEach(sp=>{
+      rows.push([seg.segment,T(seg.start),T(seg.end),(seg.end-seg.start).toFixed(1)+'s','Speaker '+sp.speaker,sp.emotion||'',sp.text||''])})});
+  const wb=XLSX.utils.book_new();
+  const ws=XLSX.utils.aoa_to_sheet(rows);
+  const colW=headers.map((_,i)=>{let max=0;rows.forEach(r=>{const v=String(r[i]??'');if(v.length>max)max=v.length});return{wch:Math.min(max+2,50)}});
+  ws['!cols']=colW;
+  XLSX.utils.book_append_sheet(wb,ws,'Preview Data');
+  XLSX.writeFile(wb,currentConvId+'_preview.xlsx')};
 
 /* ====== REVIEW ====== */
 async function openReview(convId){
@@ -918,7 +928,7 @@ $('#exportExcelBtn').onclick=async()=>{
   try{
     const r=await api({action:'exportData',admin:code,language:$('#exportLang').value,statusFilter:$('#exportStatus').value});
     if(!r.rows||!r.rows.length){$('#exportMsg').textContent='No data found for the selected filters.';$('#exportMsg').className='warn';$('#exportExcelBtn').disabled=false;return}
-    // Build CSV
+    // Build Excel (.xlsx) using SheetJS
     const headers=['Conv ID','Language','Dialect','Topic','Status','Annotator','Reviewer','Upload Date','Duration (sec)','Segments',
       'Segment #','Seg Start','Seg End','Speaker','Emotion','Transcript','Normalised',
       'Spk User ID','Spk Age','Spk Gender','Spk Native Lang','Spk State','Spk Country',
@@ -927,17 +937,29 @@ $('#exportExcelBtn').onclick=async()=>{
       'segment','segStart','segEnd','speaker','emotion','transcript','normalised',
       'spkUserId','spkAge','spkGender','spkNativeLang','spkState','spkCountry',
       'audioSpk1','audioSpk2','annotationFile','transcriptFile'];
-    const q=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return'"'+s.replace(/"/g,'""')+'"'};
-    const csv='\ufeff'+[headers.map(q).join(','),...r.rows.map(row=>keys.map(k=>q(row[k])).join(','))].join('\n');
-    // Download
-    const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
-    const url=URL.createObjectURL(blob);
-    const a=document.createElement('a');
+    // Prepare data array: headers + rows
+    const data=[headers];
+    r.rows.forEach(row=>{data.push(keys.map(k=>row[k]??''))});
+    // Create workbook
+    const wb=XLSX.utils.book_new();
+    const ws=XLSX.utils.aoa_to_sheet(data);
+    // Auto column widths
+    const colW=headers.map((h,i)=>{
+      let max=h.length;
+      r.rows.forEach(row=>{const v=String(row[keys[i]]??'');if(v.length>max)max=v.length});
+      return{wch:Math.min(max+2,50)}});
+    ws['!cols']=colW;
+    // Bold header row
+    const range=XLSX.utils.decode_range(ws['!ref']);
+    for(let c=range.s.c;c<=range.e.c;c++){
+      const addr=XLSX.utils.encode_cell({r:0,c});
+      if(ws[addr]){if(!ws[addr].s)ws[addr].s={};ws[addr].s.font={bold:true}}}
+    XLSX.utils.book_append_sheet(wb,ws,'Annotation Data');
+    // Download as xlsx
     const lang=$('#exportLang').value||'all';
     const status=$('#exportStatus').value||'all';
-    a.href=url;a.download=`annotation_export_${lang}_${status}_${new Date().toISOString().slice(0,10)}.csv`;
-    document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url);
-    $('#exportMsg').textContent=`✓ Downloaded! ${r.totalConversations} conversations, ${r.totalRows} rows exported.`;
+    XLSX.writeFile(wb,`annotation_export_${lang}_${status}_${new Date().toISOString().slice(0,10)}.xlsx`);
+    $('#exportMsg').textContent=`✓ Downloaded! ${r.totalConversations} conversations, ${r.totalRows} rows exported as Excel (.xlsx).`;
     $('#exportMsg').className='ok';
   }catch(e){$('#exportMsg').textContent='Error: '+e.message;$('#exportMsg').className='bad'}
   $('#exportExcelBtn').disabled=false};

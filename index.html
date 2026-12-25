@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Audio Annotation Platform</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
 :root{--p:#2563eb;--p2:#1d4ed8;--g:#059669;--r:#dc2626;--y:#d97706;--bg:#f1f5f9;--card:#fff;--border:#e2e8f0;--t1:#0f172a;--t2:#475569;--t3:#94a3b8;--rad:12px;--shadow:0 1px 3px rgba(0,0,0,.08)}
 *{box-sizing:border-box;margin:0}
@@ -277,7 +278,7 @@ progress{width:100%;height:6px;border-radius:3px;border:0;appearance:none}progre
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
       <h2 id="dataViewerTitle" style="margin:0">Stored Data</h2>
       <div style="display:flex;gap:6px">
-        <button class="btn btn-p" id="dataViewerDownload">Download CSV</button>
+        <button class="btn btn-p" id="dataViewerDownload">📥 Download Excel</button>
         <button class="btn" id="dataViewerClose">Close</button>
       </div>
     </div>
@@ -368,7 +369,7 @@ progress{width:100%;height:6px;border-radius:3px;border:0;appearance:none}progre
       <p style="font-size:13px;color:var(--t3);margin:0 0 12px">This is how your annotation data will look when exported to the client.</p>
       <div id="previewContent" style="overflow-x:auto"></div>
       <div style="margin-top:12px;display:flex;gap:8px">
-        <button class="btn btn-p" id="previewDownloadCsv">Download CSV</button>
+        <button class="btn btn-p" id="previewDownloadCsv">📥 Download Excel</button>
         <button class="btn" onclick="$('#previewModal').style.display='none'">Close</button>
       </div>
     </div>
@@ -485,7 +486,7 @@ progress{width:100%;height:6px;border-radius:3px;border:0;appearance:none}progre
 
   <div class="card">
     <h2>📊 Export Annotation Data as Excel</h2>
-    <div class="help">Download all approved conversation data — metadata, transcriptions, emotion tags, speaker info, and audio file links — as an Excel-compatible CSV file. You can filter by language or status.</div>
+    <div class="help">Download all annotation data — metadata, transcriptions, emotion tags, speaker info, and audio file links — as a proper Excel (.xlsx) file. Direct client ko bhej sakte ho. Filter by language or status.</div>
     <div class="form-grid" style="margin-bottom:10px">
       <div>
         <label>Language (leave empty for all)</label>
@@ -506,7 +507,7 @@ progress{width:100%;height:6px;border-radius:3px;border:0;appearance:none}progre
         <input id="exportAdmin" type="password" placeholder="Enter admin code">
       </div>
     </div>
-    <button class="btn btn-p" id="exportExcelBtn" style="padding:10px 20px;font-size:14px">📥 Export Excel (CSV)</button>
+    <button class="btn btn-p" id="exportExcelBtn" style="padding:10px 20px;font-size:14px">📥 Download Excel (.xlsx)</button>
     <div id="exportMsg" style="margin-top:8px;font-size:13px"></div>
   </div>
 
