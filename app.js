@@ -313,7 +313,7 @@ function buildConvForm(){
   formField(box,c,'id','Conversation ID * (e.g. HI-CONV-001)');
   formField(box,c,'topic','Topic * (type your own topic)');
   formField(box,c,'date','Recording Date',null,'date');
-  formField(box,c,'format','Transcription Format',FORMATS);
+  c.format=FORMATS[2]; // Always Paired (both spoken + normalised) as per client SOP
 }
 function buildSpkForms(){
   for(const k of [0,1]){const box=$('#spkForm'+k);box.innerHTML='';const s=meta.spk[k];
