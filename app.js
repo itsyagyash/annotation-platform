@@ -21,13 +21,17 @@ const au=$('#au'), FR=0.02, T=s=>`${Math.floor(s/60)}:${(s%60).toFixed(1).padSta
 
 /* ====== API ====== */
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function api(body,tries=3){
+// Warm up Apps Script on page load (kills cold start delay)
+let _warmDone=false;
+if(API_URL){fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'ping'})}).then(()=>{_warmDone=true}).catch(()=>{})}
+
+async function api(body,tries=2){
   if(!API_URL){throw Error('Server not set up. Ask admin to follow SETUP.md.')}
   for(let i=0;;i++){let j;
     try{const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});j=await r.json()}
     catch(e){j={ok:false,retry:true,error:'Network error — check your connection'}}
     if(j.ok)return j;if(!j.retry||i>=tries-1)throw Error(j.error||'Server error');
-    await sleep(Math.min(8000,500*2**i)*(.5+Math.random()))}}
+    await sleep(Math.min(4000,500*2**i)*(.5+Math.random()))}}
 
 /* ====== LOGIN ====== */
 let selectedLoginLang='';
