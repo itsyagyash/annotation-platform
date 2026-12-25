@@ -7,7 +7,6 @@ const LANGS={Hindi:'hi',Bengali:'bn',Tamil:'ta',Telugu:'te',Marathi:'mr',Kannada
 const EMO=['neutral','happy','excited','sarcasm','angry','sad','surprised','disgust'];
 const PTAGS=['laugh','sigh','cough','breath','filler','pause','throat_clear','whisper','crying','overlap'];
 const ATAGS=['crowd_murmur','music','tv','traffic','phone_ring','door','keyboard','fan_hum','wind','static'];
-const TOPICS=['Healthcare','Finance','Customer service','Technology','Food ordering','Retail','General everyday'];
 const FORMATS=['Spoken (unnormalised)','Written (normalised)','Paired (both)'];
 const RULE_NAMES={rate:'Sample rate (Hz)',bits:'Bit depth',channels:'Channels per file',minDur:'Min duration (sec)',maxDur:'Max duration (sec)',maxSeg:'Max segment (sec)',targetMin:'Auto cut target from (sec)'};
 const STATUS_CLASSES={Uploaded:'badge-uploaded','In Progress':'badge-progress',Submitted:'badge-submitted','Under Review':'badge-review',Approved:'badge-approved',Rework:'badge-rework'};
@@ -312,7 +311,7 @@ function buildConvForm(){
   }
   formField(box,c,'dialect','Dialect / Region');
   formField(box,c,'id','Conversation ID * (e.g. HI-CONV-001)');
-  formField(box,c,'topic','Topic *',TOPICS);
+  formField(box,c,'topic','Topic * (type your own topic)');
   formField(box,c,'date','Recording Date',null,'date');
   formField(box,c,'format','Transcription Format',FORMATS);
 }
@@ -337,6 +336,7 @@ async function loadAudio(k,file){
   const box=$('#report');const id='rep'+k;const old=document.getElementById(id);if(old)old.remove();
   const r=el('div',{id});r.append(el('b',{textContent:`Speaker ${k+1}: ${file.name}`}));box.append(r);
   const line=(t,c)=>r.append(el('div',{className:c,style:'font-size:13px;margin:2px 0',textContent:t}));
+  if(!/\.wav$/i.test(file.name)){line('✗ Only .wav files are accepted. This file is: '+file.name.split('.').pop(),'bad');return}
   try{const w=await readWav(file),err=formatErrors(w);
     if(err.length){err.forEach(e=>line('✗ '+e,'bad'));line('File rejected. Record again in correct format.','bad');return}
     w.x=toFloat(w);w.lv=levels(w.x);spk[k]=w;
@@ -435,6 +435,7 @@ async function openAnnotation(convId){
 
 async function loadAudioForAnnotate(k,file){
   if(!file)return;
+  if(!/\.wav$/i.test(file.name)){alert('Only .wav files are accepted. This file is: .'+file.name.split('.').pop());return}
   try{const w=await readWav(file),err=formatErrors(w);
     if(err.length){alert('File rejected: '+err.join(', '));return}
     w.x=toFloat(w);w.lv=levels(w.x);spk[k]=w;
