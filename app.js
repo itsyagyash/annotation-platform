@@ -13,7 +13,7 @@ const RULE_NAMES={rate:'Sample rate (Hz)',bits:'Bit depth',channels:'Channels pe
 const STATUS_CLASSES={Uploaded:'badge-uploaded','In Progress':'badge-progress',Submitted:'badge-submitted','Under Review':'badge-review',Approved:'badge-approved',Rework:'badge-rework'};
 
 /* ====== STATE ====== */
-let currentUser=null, userLanguage='', rules={rate:48000,bits:24,channels:1,minDur:180,maxDur:300,maxSeg:40,targetMin:30};
+let currentUser=null, userLanguage='', rules={rate:48000,bits:24,channels:1,minDur:180,maxDur:360,maxSeg:40,targetMin:30};
 let spk=[null,null], pad=[0,0], total=0, segs=[], cur=0, quiet=[], voiced=[[],[]], peaks=[[],[]], urls={};
 let meta={conv:{},spk:[{},{}],ok:{}};
 let stopAt=null, focusBox=null, currentConvId=null, uploadedFileIds={};
