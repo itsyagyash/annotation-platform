@@ -341,10 +341,25 @@ progress{width:100%;height:6px;border-radius:3px;border:0;appearance:none}progre
     <h2 id="annotateTitle">Annotate</h2>
     <div style="display:flex;gap:6px;flex-wrap:wrap">
       <button class="btn" id="saveAnnotation">Save Draft</button>
+      <button class="btn" id="previewDataBtn" style="background:#6366f1;color:#fff">Preview Client Data</button>
       <button class="btn btn-g" id="submitAnnotation" disabled>Submit for Review</button>
     </div>
   </div>
   <div id="annotateStatus" style="margin-bottom:8px;font-size:13px"></div>
+
+  <!-- Data Preview Modal -->
+  <div id="previewModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.5);z-index:9999;overflow:auto;padding:20px">
+    <div style="max-width:900px;margin:40px auto;background:var(--card);border-radius:12px;padding:20px;position:relative">
+      <button onclick="$('#previewModal').style.display='none'" style="position:absolute;top:12px;right:16px;background:none;border:none;font-size:22px;cursor:pointer;color:var(--t2)">&times;</button>
+      <h2 style="margin:0 0 4px">Client Data Preview</h2>
+      <p style="font-size:13px;color:var(--t3);margin:0 0 12px">This is how your annotation data will look when exported to the client.</p>
+      <div id="previewContent" style="overflow-x:auto"></div>
+      <div style="margin-top:12px;display:flex;gap:8px">
+        <button class="btn btn-p" id="previewDownloadCsv">Download CSV</button>
+        <button class="btn" onclick="$('#previewModal').style.display='none'">Close</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Guide banner - shown first time -->
   <div class="guide-banner" id="annotateGuide">
@@ -466,10 +481,11 @@ progress{width:100%;height:6px;border-radius:3px;border:0;appearance:none}progre
       <div>
         <label>Status filter</label>
         <select id="exportStatus">
-          <option value="Approved">Approved only</option>
           <option value="">All statuses</option>
-          <option value="Submitted">Submitted</option>
           <option value="In Progress">In Progress</option>
+          <option value="Submitted">Submitted</option>
+          <option value="Approved">Approved only</option>
+          <option value="Rework">Rework</option>
         </select>
       </div>
       <div>

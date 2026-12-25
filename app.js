@@ -24,13 +24,16 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let _warmDone=false;
 if(API_URL){fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'ping'})}).then(()=>{_warmDone=true}).catch(()=>{})}
 
-async function api(body,tries=2){
+async function api(body,tries=4){
   if(!API_URL){throw Error('Server not set up. Ask admin to follow SETUP.md.')}
   for(let i=0;;i++){let j;
-    try{const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});j=await r.json()}
-    catch(e){j={ok:false,retry:true,error:'Network error — check your connection'}}
+    try{
+      const ctrl=new AbortController();const tid=setTimeout(()=>ctrl.abort(),60000); // 60s timeout
+      const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body),signal:ctrl.signal});
+      clearTimeout(tid);j=await r.json()}
+    catch(e){j={ok:false,retry:true,error:e.name==='AbortError'?'Request timed out — server busy, retrying...':'Network error — check your connection'}}
     if(j.ok)return j;if(!j.retry||i>=tries-1)throw Error(j.error||'Server error');
-    await sleep(Math.min(4000,500*2**i)*(.5+Math.random()))}}
+    await sleep(Math.min(8000,1000*2**i)*(.5+Math.random()))}}
 
 /* ====== LOGIN ====== */
 let selectedLoginLang='';
@@ -637,6 +640,64 @@ $('#submitAnnotation').onclick=async()=>{
     await api({action:'submitForReview',userId:currentUser.userId,convId:currentConvId});
     $('#annotateStatus').textContent='✓ Submitted! A reviewer will check it.';$('#annotateStatus').className='ok';
   }catch(e){$('#annotateStatus').textContent='Submit failed: '+e.message;$('#annotateStatus').className='bad'}};
+
+/* ====== DATA PREVIEW ====== */
+$('#previewDataBtn').onclick=()=>{
+  if(!currentConvId||!segs.length){alert('No annotation data to preview');return}
+  const r=buildRecord();
+  const c=r.conversation;
+  // Build preview table
+  let html='<div style="margin-bottom:12px"><b>Conversation:</b> '+esc(c.id)+' &nbsp;|&nbsp; <b>Language:</b> '+esc(c.language)+' &nbsp;|&nbsp; <b>Duration:</b> '+(r.durationSec?T(r.durationSec):'-')+' &nbsp;|&nbsp; <b>Segments:</b> '+r.segments.length+'</div>';
+  html+='<div style="margin-bottom:8px"><b>Speakers:</b></div><table style="width:100%;font-size:13px;border-collapse:collapse;margin-bottom:16px"><tr style="background:var(--bg)"><th style="padding:6px 8px;text-align:left;border:1px solid var(--border)">Speaker</th><th style="padding:6px 8px;text-align:left;border:1px solid var(--border)">ID</th><th style="padding:6px 8px;text-align:left;border:1px solid var(--border)">Age</th><th style="padding:6px 8px;text-align:left;border:1px solid var(--border)">Gender</th><th style="padding:6px 8px;text-align:left;border:1px solid var(--border)">Native Lang</th></tr>';
+  (r.speakers||[]).forEach((s,i)=>{
+    html+='<tr><td style="padding:6px 8px;border:1px solid var(--border)">Speaker '+(i+1)+'</td><td style="padding:6px 8px;border:1px solid var(--border)">'+esc(s.userId||'-')+'</td><td style="padding:6px 8px;border:1px solid var(--border)">'+esc(s.age||'-')+'</td><td style="padding:6px 8px;border:1px solid var(--border)">'+esc(s.gender||'-')+'</td><td style="padding:6px 8px;border:1px solid var(--border)">'+esc(s.native||'-')+'</td></tr>';
+  });
+  html+='</table>';
+  // Segments table (the main client data)
+  html+='<div style="margin-bottom:8px"><b>Segment-wise Annotation Data (Client Format):</b></div>';
+  html+='<table style="width:100%;font-size:12px;border-collapse:collapse"><tr style="background:var(--bg)">';
+  ['Seg #','Start','End','Duration','Speaker','Emotion','Transcript'].forEach(h=>{
+    html+='<th style="padding:6px 8px;text-align:left;border:1px solid var(--border);white-space:nowrap">'+h+'</th>'});
+  html+='</tr>';
+  let rowCount=0;
+  r.segments.forEach(seg=>{
+    seg.speakers.forEach(sp=>{
+      rowCount++;
+      const dur=(seg.end-seg.start).toFixed(1);
+      const bg=rowCount%2===0?'background:#f9fafb':'';
+      html+='<tr style="'+bg+'">';
+      html+='<td style="padding:6px 8px;border:1px solid var(--border)">'+seg.segment+'</td>';
+      html+='<td style="padding:6px 8px;border:1px solid var(--border)">'+T(seg.start)+'</td>';
+      html+='<td style="padding:6px 8px;border:1px solid var(--border)">'+T(seg.end)+'</td>';
+      html+='<td style="padding:6px 8px;border:1px solid var(--border)">'+dur+'s</td>';
+      html+='<td style="padding:6px 8px;border:1px solid var(--border)">Speaker '+sp.speaker+'</td>';
+      html+='<td style="padding:6px 8px;border:1px solid var(--border)">'+(sp.emotion?'<span style="background:#dbeafe;padding:2px 6px;border-radius:4px;font-size:11px">'+esc(sp.emotion)+'</span>':'<span style="color:#ef4444">missing</span>')+'</td>';
+      html+='<td style="padding:6px 8px;border:1px solid var(--border);direction:auto;max-width:300px;word-break:break-word">'+esc(sp.text||'(empty)')+'</td>';
+      html+='</tr>'})});
+  html+='</table>';
+  html+='<div style="margin-top:8px;font-size:12px;color:var(--t3)">Total rows: '+rowCount+' ('+r.segments.length+' segments × speakers with text)</div>';
+  // Check for issues
+  const issues=[];
+  r.segments.forEach(seg=>{
+    if(seg.end-seg.start>40)issues.push('Segment '+seg.segment+': duration '+(seg.end-seg.start).toFixed(1)+'s exceeds 40s limit');
+    seg.speakers.forEach(sp=>{
+      if(!sp.emotion)issues.push('Segment '+seg.segment+' Speaker '+sp.speaker+': emotion not selected');
+      if(!sp.text||!sp.text.trim())issues.push('Segment '+seg.segment+' Speaker '+sp.speaker+': transcript is empty')})});
+  if(issues.length){
+    html+='<div style="margin-top:12px;padding:10px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px"><b style="color:#dc2626">Issues found ('+issues.length+'):</b><ul style="margin:4px 0 0;padding-left:20px;font-size:12px;color:#991b1b">';
+    issues.forEach(x=>html+='<li>'+esc(x)+'</li>');html+='</ul></div>'}
+  $('#previewContent').innerHTML=html;
+  $('#previewModal').style.display='block';
+};
+
+$('#previewDownloadCsv').onclick=()=>{
+  if(!currentConvId||!segs.length)return;
+  const r=buildRecord(),csv=buildCsv(r);
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;a.download=currentConvId+'_preview.csv';
+  document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url)};
 
 /* ====== REVIEW ====== */
 async function openReview(convId){
