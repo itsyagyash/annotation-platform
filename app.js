@@ -230,7 +230,7 @@ async function loadConversations(){
       if(currentUser.role==='admin'||c.annotatorId===currentUser.userId){
         const dbtn=el('button',{className:'btn btn-danger',textContent:'Delete'});
         dbtn.style.cssText='background:#e74c3c;margin-left:6px';
-        dbtn.onclick=async()=>{if(!confirm('Kya aap sach mai "'+c.convId+'" delete karna chahte ho? Drive files bhi delete ho jaayenge.')){return}
+        dbtn.onclick=async()=>{if(!confirm('Are you sure you want to delete "'+c.convId+'"? Drive files will also be deleted.')){return}
           try{await api({action:'deleteConversation',userId:currentUser.userId,convId:c.convId});loadConversations()}catch(e){alert(e.message)}};
         td.append(dbtn)}
       tb.append(tr)});
@@ -316,15 +316,15 @@ function buildConvForm(){
     wrap.append(el('input',{value:userLanguage,disabled:true}));box.append(wrap);
   }
   formField(box,c,'dialect','Dialect / Region (optional)');
-  formField(box,c,'id','Conversation ID * (jaise HI-CONV-001)');
-  formField(box,c,'topic','Topic * (conversation ka subject likho)');
+  formField(box,c,'id','Conversation ID * (e.g. HI-CONV-001)');
+  formField(box,c,'topic','Topic * (write the subject of conversation)');
   formField(box,c,'date','Recording Date',null,'date');
   c.format=FORMATS[2]; // Always Paired (both spoken + normalised) as per client SOP
 }
 function buildSpkForms(){
   for(const k of [0,1]){const box=$('#spkForm'+k);box.innerHTML='';const s=meta.spk[k];
-    formField(box,s,'userId','Speaker ID * (real naam mat likho)');
-    formField(box,s,'age','Age / Umar *');
+    formField(box,s,'userId','Speaker ID * (do not use real name)');
+    formField(box,s,'age','Age *');
     formField(box,s,'gender','Gender *',['Male','Female','Other']);
     formField(box,s,'native','Mother Tongue *',Object.keys(LANGS));
     formField(box,s,'state','State *');
@@ -549,7 +549,7 @@ function renderEditors(){
       c.onclick=()=>{d.emo=d.emo===m?'':m;[...chips.children].forEach(x=>x.className=x.textContent===d.emo?'on':'');saveLocal();renderSegBar()};chips.append(c)});
     card.append(chips);
     // Transcript
-    const fields=[['text','Jaise bola waisa likho (fillers, [laugh], [pause] sab include karo)'],['norm','Saaf written form mai likho (numbers, spelling sab correct)']];
+    const fields=[['text','Write exactly as spoken (include fillers, [laugh], [pause] etc.)'],['norm','Write in clean written form (correct spelling, numbers in words)']];
     for(const [f,ph] of fields){
       const t=el('textarea',{className:'transcript',dir:'auto',placeholder:ph,value:d[f]||'',spellcheck:false});
       t.dataset.k=k;t.oninput=()=>{d[f]=t.value;saveLocal();renderSegBar()};t.onfocus=()=>{focusBox=t};card.append(t)}
