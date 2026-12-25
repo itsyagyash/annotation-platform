@@ -21,13 +21,13 @@ const au=$('#au'), FR=0.02, T=s=>`${Math.floor(s/60)}:${(s%60).toFixed(1).padSta
 
 /* ====== API ====== */
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function api(body,tries=6){
+async function api(body,tries=3){
   if(!API_URL){throw Error('Server not set up. Ask admin to follow SETUP.md.')}
   for(let i=0;;i++){let j;
     try{const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});j=await r.json()}
     catch(e){j={ok:false,retry:true,error:'Network error — check your connection'}}
     if(j.ok)return j;if(!j.retry||i>=tries-1)throw Error(j.error||'Server error');
-    await sleep(Math.min(30000,1000*2**i)*(.5+Math.random()))}}
+    await sleep(Math.min(8000,500*2**i)*(.5+Math.random()))}}
 
 /* ====== LOGIN ====== */
 let selectedLoginLang='';
@@ -84,7 +84,7 @@ $('#loginBtn').onclick=async()=>{
   if(!selectedLoginLang){$('#langError').style.display='block';return}
 
   if(!API_URL){$('#loginErr').textContent='Server not set up. Ask admin to follow SETUP.md.';return}
-  $('#loginBtn').disabled=true;$('#loginErr').textContent='Logging in...';
+  $('#loginBtn').disabled=true;$('#loginBtn').innerHTML='<span class="spinner"></span> Logging in...';$('#loginErr').textContent='';
   try{
     const r=await api({action:'login',userId:uid,language:selectedLoginLang});
     currentUser=r.user;rules=r.rules||rules;
@@ -93,7 +93,7 @@ $('#loginBtn').onclick=async()=>{
     localStorage.setItem('aap_userLang',userLanguage);
     showApp();
   }catch(e){$('#loginErr').textContent=e.message}
-  $('#loginBtn').disabled=false};
+  $('#loginBtn').disabled=false;$('#loginBtn').innerHTML='Login'};
 $('#loginId').onkeydown=e=>{if(e.key==='Enter')$('#loginBtn').click()};
 
 // Admin login
@@ -104,7 +104,7 @@ $('#adminLoginBtn').onclick=async()=>{
   if(!code){$('#adminLoginErr').textContent='Please enter admin code';return}
 
   if(!API_URL){$('#adminLoginErr').textContent='Server not set up. Ask admin to follow SETUP.md.';return}
-  $('#adminLoginBtn').disabled=true;$('#adminLoginErr').textContent='Logging in...';
+  $('#adminLoginBtn').disabled=true;$('#adminLoginBtn').innerHTML='<span class="spinner"></span> Logging in...';$('#adminLoginErr').textContent='';
   try{
     const r=await api({action:'login',userId:uid,adminCode:code});
     currentUser=r.user;rules=r.rules||rules;
@@ -113,7 +113,7 @@ $('#adminLoginBtn').onclick=async()=>{
     localStorage.setItem('aap_userLang','');
     showApp();
   }catch(e){$('#adminLoginErr').textContent=e.message}
-  $('#adminLoginBtn').disabled=false};
+  $('#adminLoginBtn').disabled=false;$('#adminLoginBtn').innerHTML='Login as Admin'};
 $('#adminLoginCode').onkeydown=e=>{if(e.key==='Enter')$('#adminLoginBtn').click()};
 
 // Logout
