@@ -935,38 +935,138 @@ $('#exportExcelBtn').onclick=async()=>{
   try{
     const r=await api({action:'exportData',admin:code,language:$('#exportLang').value,statusFilter:$('#exportStatus').value});
     if(!r.rows||!r.rows.length){$('#exportMsg').textContent='No data found for the selected filters.';$('#exportMsg').className='warn';$('#exportExcelBtn').disabled=false;return}
-    // Build Excel (.xlsx) using SheetJS
-    const headers=['Conv ID','Language','Dialect','Topic','Status','Annotator','Reviewer','Upload Date','Duration (sec)','Segments',
-      'Segment #','Seg Start','Seg End','Speaker','Emotion','Transcript','Normalised',
-      'Spk User ID','Spk Age','Spk Gender','Spk Native Lang','Spk State','Spk Country',
-      'Audio Spk1 Link','Audio Spk2 Link','Annotation File','Transcript File'];
-    const keys=['convId','language','dialect','topic','status','annotatorId','reviewerId','uploadDate','duration','segCount',
-      'segment','segStart','segEnd','speaker','emotion','transcript','normalised',
-      'spkUserId','spkAge','spkGender','spkNativeLang','spkState','spkCountry',
-      'audioSpk1','audioSpk2','annotationFile','transcriptFile'];
-    // Prepare data array: headers + rows
-    const data=[headers];
-    r.rows.forEach(row=>{data.push(keys.map(k=>row[k]??''))});
-    // Create workbook
+
     const wb=XLSX.utils.book_new();
-    const ws=XLSX.utils.aoa_to_sheet(data);
-    // Auto column widths
-    const colW=headers.map((h,i)=>{
-      let max=h.length;
-      r.rows.forEach(row=>{const v=String(row[keys[i]]??'');if(v.length>max)max=v.length});
-      return{wch:Math.min(max+2,50)}});
-    ws['!cols']=colW;
-    // Bold header row
-    const range=XLSX.utils.decode_range(ws['!ref']);
-    for(let c=range.s.c;c<=range.e.c;c++){
-      const addr=XLSX.utils.encode_cell({r:0,c});
-      if(ws[addr]){if(!ws[addr].s)ws[addr].s={};ws[addr].s.font={bold:true}}}
-    XLSX.utils.book_append_sheet(wb,ws,'Annotation Data');
-    // Download as xlsx
+
+    // ---- 1) SUMMARY SHEET ----
+    // Group by language
+    const byLang={};
+    r.rows.forEach(row=>{
+      const lang=row.language||'Unknown';
+      if(!byLang[lang])byLang[lang]={convIds:new Set(),segments:0,approved:0,submitted:0,inProgress:0,uploaded:0,rework:0,rows:[]};
+      const g=byLang[lang];
+      g.convIds.add(row.convId);
+      if(row.segment)g.segments++;
+      g.rows.push(row);
+      const st=(row.status||'').toLowerCase();
+      if(st==='approved')g.approved++;
+      else if(st==='submitted')g.submitted++;
+      else if(st==='in progress')g.inProgress++;
+      else if(st==='uploaded')g.uploaded++;
+      else if(st==='rework')g.rework++;
+    });
+
+    const sumData=[
+      ['Conversational Audio Collection — Export Report'],
+      ['Generated on: '+new Date().toLocaleString()],
+      [],
+      ['Language','Total Conversations','Total Segments','Uploaded','In Progress','Submitted','Approved','Rework']
+    ];
+    let totalConv=0,totalSeg=0;
+    Object.keys(byLang).sort().forEach(lang=>{
+      const g=byLang[lang];
+      const convCount=g.convIds.size;
+      totalConv+=convCount;totalSeg+=g.segments;
+      sumData.push([lang,convCount,g.segments,g.uploaded,g.inProgress,g.submitted,g.approved,g.rework]);
+    });
+    sumData.push([]);
+    sumData.push(['TOTAL',totalConv,totalSeg]);
+
+    const sumWs=XLSX.utils.aoa_to_sheet(sumData);
+    sumWs['!cols']=[{wch:20},{wch:20},{wch:16},{wch:12},{wch:14},{wch:12},{wch:12},{wch:12}];
+    // Merge title row
+    sumWs['!merges']=[{s:{r:0,c:0},e:{r:0,c:7}},{s:{r:1,c:0},e:{r:1,c:7}}];
+    XLSX.utils.book_append_sheet(wb,sumWs,'Summary');
+
+    // ---- 2) CONVERSATION-WISE SHEET (all data) ----
+    const convHeaders=['Conversation ID','Language','Dialect','Topic','Status','Annotator','Reviewer',
+      'Upload Date','Total Duration (sec)','Total Segments',
+      'Audio Speaker 1 Link','Audio Speaker 2 Link','Annotation File Link','Transcript File Link'];
+    const convKeys=['convId','language','dialect','topic','status','annotatorId','reviewerId',
+      'uploadDate','duration','segCount',
+      'audioSpk1','audioSpk2','annotationFile','transcriptFile'];
+    // Unique conversations
+    const seenConv=new Set();const convRows=[];
+    r.rows.forEach(row=>{
+      if(!seenConv.has(row.convId)){seenConv.add(row.convId);convRows.push(row)}
+    });
+    const convData=[convHeaders];
+    convRows.forEach(row=>{convData.push(convKeys.map(k=>{
+      const v=row[k]??'';
+      if(k==='uploadDate'&&v)return String(v).slice(0,10);
+      return v;
+    }))});
+    const convWs=XLSX.utils.aoa_to_sheet(convData);
+    convWs['!cols']=convHeaders.map((h,i)=>{
+      let max=h.length;convRows.forEach(row=>{const v=String(row[convKeys[i]]??'');if(v.length>max)max=v.length});
+      return{wch:Math.min(max+2,45)}});
+    XLSX.utils.book_append_sheet(wb,convWs,'All Conversations');
+
+    // ---- 3) SEGMENT-WISE SHEET (the main client data) ----
+    const segHeaders=['Conversation ID','Language','Segment #','Start Time','End Time','Duration (sec)',
+      'Speaker','Emotion Tag','Transcript (Spoken)',
+      'Speaker ID','Age','Gender','Native Language','State','Country',
+      'Status','Topic'];
+    const segData=[segHeaders];
+    r.rows.forEach(row=>{
+      if(!row.segment&&row.segment!==0)return; // skip rows without segment data
+      const start=row.segStart??'';
+      const end=row.segEnd??'';
+      const dur=(typeof start==='number'&&typeof end==='number')?(end-start).toFixed(1):'';
+      segData.push([
+        row.convId,row.language,row.segment,
+        typeof start==='number'?T(start):start,
+        typeof end==='number'?T(end):end,
+        dur,
+        row.speaker?'Speaker '+row.speaker:'',
+        row.emotion||'',
+        row.transcript||'',
+        row.spkUserId||'',row.spkAge||'',row.spkGender||'',row.spkNativeLang||'',
+        row.spkState||'',row.spkCountry||'',
+        row.status||'',row.topic||''
+      ]);
+    });
+    const segWs=XLSX.utils.aoa_to_sheet(segData);
+    segWs['!cols']=[{wch:18},{wch:12},{wch:10},{wch:10},{wch:10},{wch:12},
+      {wch:12},{wch:14},{wch:50},
+      {wch:14},{wch:6},{wch:8},{wch:16},{wch:14},{wch:10},
+      {wch:12},{wch:16}];
+    XLSX.utils.book_append_sheet(wb,segWs,'Segment Data');
+
+    // ---- 4) PER-LANGUAGE SHEETS ----
+    Object.keys(byLang).sort().forEach(lang=>{
+      const g=byLang[lang];
+      const sheetName=lang.length>28?lang.slice(0,28):lang;
+      const langData=[
+        [lang+' — Annotation Data'],
+        ['Conversations: '+g.convIds.size,'Segments: '+g.segments],
+        [],
+        ['Conv ID','Segment #','Start','End','Duration','Speaker','Emotion','Transcript','Speaker ID','Age','Gender','Status']
+      ];
+      g.rows.forEach(row=>{
+        const start=row.segStart??'';const end=row.segEnd??'';
+        const dur=(typeof start==='number'&&typeof end==='number')?(end-start).toFixed(1):'';
+        langData.push([
+          row.convId,row.segment||'',
+          typeof start==='number'?T(start):start,
+          typeof end==='number'?T(end):end,
+          dur,
+          row.speaker?'Speaker '+row.speaker:'',
+          row.emotion||'',row.transcript||'',
+          row.spkUserId||'',row.spkAge||'',row.spkGender||'',row.status||''
+        ]);
+      });
+      const langWs=XLSX.utils.aoa_to_sheet(langData);
+      langWs['!cols']=[{wch:18},{wch:10},{wch:10},{wch:10},{wch:10},{wch:12},{wch:14},{wch:50},{wch:14},{wch:6},{wch:8},{wch:12}];
+      langWs['!merges']=[{s:{r:0,c:0},e:{r:0,c:11}}];
+      XLSX.utils.book_append_sheet(wb,langWs,sheetName);
+    });
+
+    // Download
     const lang=$('#exportLang').value||'all';
     const status=$('#exportStatus').value||'all';
     XLSX.writeFile(wb,`annotation_export_${lang}_${status}_${new Date().toISOString().slice(0,10)}.xlsx`);
-    $('#exportMsg').textContent=`✓ Downloaded! ${r.totalConversations} conversations, ${r.totalRows} rows exported as Excel (.xlsx).`;
+    $('#exportMsg').textContent=`✓ Downloaded! ${r.totalConversations} conversations, ${r.totalRows} rows — ${Object.keys(byLang).length} language sheets created.`;
     $('#exportMsg').className='ok';
   }catch(e){$('#exportMsg').textContent='Error: '+e.message;$('#exportMsg').className='bad'}
   $('#exportExcelBtn').disabled=false};
