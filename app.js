@@ -1006,7 +1006,8 @@ $('#exportExcelBtn').onclick=async()=>{
     const segHeaders=['Conversation ID','Language','Segment #','Start Time','End Time','Duration (sec)',
       'Speaker','Emotion Tag','Transcript (Spoken)',
       'Speaker ID','Age','Gender','Native Language','State','Country',
-      'Status','Topic'];
+      'Status','Topic',
+      'Full Audio Speaker 1','Full Audio Speaker 2','Annotation JSON','Transcript CSV'];
     const segData=[segHeaders];
     r.rows.forEach(row=>{
       if(!row.segment&&row.segment!==0)return; // skip rows without segment data
@@ -1023,14 +1024,17 @@ $('#exportExcelBtn').onclick=async()=>{
         row.transcript||'',
         row.spkUserId||'',row.spkAge||'',row.spkGender||'',row.spkNativeLang||'',
         row.spkState||'',row.spkCountry||'',
-        row.status||'',row.topic||''
+        row.status||'',row.topic||'',
+        row.audioSpk1||'',row.audioSpk2||'',
+        row.annotationFile||'',row.transcriptFile||''
       ]);
     });
     const segWs=XLSX.utils.aoa_to_sheet(segData);
     segWs['!cols']=[{wch:18},{wch:12},{wch:10},{wch:10},{wch:10},{wch:12},
       {wch:12},{wch:14},{wch:50},
       {wch:14},{wch:6},{wch:8},{wch:16},{wch:14},{wch:10},
-      {wch:12},{wch:16}];
+      {wch:12},{wch:16},
+      {wch:45},{wch:45},{wch:45},{wch:45}];
     XLSX.utils.book_append_sheet(wb,segWs,'Segment Data');
 
     // ---- 4) PER-LANGUAGE SHEETS ----
@@ -1041,7 +1045,8 @@ $('#exportExcelBtn').onclick=async()=>{
         [lang+' — Annotation Data'],
         ['Conversations: '+g.convIds.size,'Segments: '+g.segments],
         [],
-        ['Conv ID','Segment #','Start','End','Duration','Speaker','Emotion','Transcript','Speaker ID','Age','Gender','Status']
+        ['Conv ID','Segment #','Start','End','Duration','Speaker','Emotion','Transcript','Speaker ID','Age','Gender','Status',
+         'Audio Speaker 1','Audio Speaker 2']
       ];
       g.rows.forEach(row=>{
         const start=row.segStart??'';const end=row.segEnd??'';
@@ -1053,12 +1058,13 @@ $('#exportExcelBtn').onclick=async()=>{
           dur,
           row.speaker?'Speaker '+row.speaker:'',
           row.emotion||'',row.transcript||'',
-          row.spkUserId||'',row.spkAge||'',row.spkGender||'',row.status||''
+          row.spkUserId||'',row.spkAge||'',row.spkGender||'',row.status||'',
+          row.audioSpk1||'',row.audioSpk2||''
         ]);
       });
       const langWs=XLSX.utils.aoa_to_sheet(langData);
-      langWs['!cols']=[{wch:18},{wch:10},{wch:10},{wch:10},{wch:10},{wch:12},{wch:14},{wch:50},{wch:14},{wch:6},{wch:8},{wch:12}];
-      langWs['!merges']=[{s:{r:0,c:0},e:{r:0,c:11}}];
+      langWs['!cols']=[{wch:18},{wch:10},{wch:10},{wch:10},{wch:10},{wch:12},{wch:14},{wch:50},{wch:14},{wch:6},{wch:8},{wch:12},{wch:45},{wch:45}];
+      langWs['!merges']=[{s:{r:0,c:0},e:{r:0,c:13}}];
       XLSX.utils.book_append_sheet(wb,langWs,sheetName);
     });
 
