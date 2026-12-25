@@ -472,8 +472,9 @@ function drawWave(){const c=$('#wave');if(!c||!c.clientWidth||!total)return;
   g.scale(2,2);const w=W/2,h=H/2,n=quiet.length;
   g.fillStyle='#0f172a';g.fillRect(0,0,w,h);
   for(const k of [0,1]){g.fillStyle=k?'#fb923c':'#60a5fa';const mid=h/4+k*h/2;
+    let mx=0;for(let i=0;i<n;i++)if(peaks[k][i]>mx)mx=peaks[k][i];if(mx<.01)mx=1;
     for(let x=0;x<w;x++){let m=0;for(let i=Math.floor(x*n/w),e=Math.floor((x+1)*n/w);i<e;i++)if(peaks[k][i]>m)m=peaks[k][i];
-      g.fillRect(x,mid-m*h/4,1,Math.max(1,m*h/2))}}
+      const s=m/mx;g.fillRect(x,mid-s*h/4,1,Math.max(1,s*h/2))}}
   segs.forEach((s,i)=>{if(!i)return;g.fillStyle=inSpeech(i)?'#fbbf24':'#34d399';g.fillRect(s.start/total*w-1,0,3,h)});
   g.fillStyle='#fff';g.fillRect(au.currentTime/total*w,0,2,h)}
 
