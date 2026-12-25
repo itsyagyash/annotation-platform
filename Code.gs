@@ -3,9 +3,9 @@
  *  See SETUP.md for instructions.
  */
 
-const ADMIN_CODE   = 'CHANGE-ADMIN-CODE';
+const ADMIN_CODE   = 'myAdmin2026';
 const ROOT_NAME    = 'Audio Annotation Platform';
-const DEFAULT_RULES = {rate:48000,bits:24,channels:1,minDur:180,maxDur:300,maxSeg:40,targetMin:30};
+const DEFAULT_RULES = {rate:48000,bits:24,channels:1,minDur:180,maxDur:360,maxSeg:40,targetMin:30};
 
 /* ====== helpers ====== */
 const prop_  = () => PropertiesService.getScriptProperties();
@@ -95,9 +95,13 @@ function doPost(e) {
     const b = JSON.parse(e.postData.contents);
     const action = b.action;
 
+    // Instant ping for warm-up (no DB hit)
+    if (action === 'ping')         return out_({ ok: true });
+
     // No auth needed
     if (action === 'login')        return out_(login_(b));
     if (action === 'getRules')     return out_({ ok: true, rules: rules_() });
+    if (action === 'chunk')        return out_(chunk_(b));
 
     // Admin actions
     if (action === 'setRules')     return out_(setRules_(b));
@@ -115,11 +119,11 @@ function doPost(e) {
     if (action === 'myConversations') return out_(myConversations_(b, user));
     if (action === 'getConversation') return out_(getConversation_(b, user));
     if (action === 'startUpload')  return out_(startUpload_(b, user));
-    if (action === 'chunk')        return out_(chunk_(b));
     if (action === 'saveConversation') return out_(saveConversation_(b, user));
     if (action === 'submitForReview') return out_(submitReview_(b, user));
     if (action === 'reviewAction') return out_(reviewAction_(b, user));
     if (action === 'getAnnotation') return out_(getAnnotation_(b, user));
+    if (action === 'deleteConversation') return out_(deleteConversation_(b, user));
 
     return out_({ ok: false, error: 'Unknown action: ' + action });
   } catch (err) {
@@ -296,7 +300,7 @@ function startUpload_(b, user) {
   const res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'X-Upload-Content-Length': String(size) },
-    payload: JSON.stringify({ name: safe_(b.name), parents: [folder.getId()] })
+    payload: JSON.stringify({ name: safe_(b.name), mimeType: 'audio/wav', parents: [folder.getId()] })
   });
 
   if (res.getResponseCode() !== 200) return { ok: false, retry: true, error: 'Drive session failed' + res.getResponseCode() };
@@ -476,6 +480,35 @@ function assignReviewer_(b) {
     const row = findRow_(sh, 1, b.convId);
     if (!row) return { ok: false, error: 'Conversation not found' };
     sh.getRange(row, 8).setValue(cell_(b.reviewerId));
+    return { ok: true };
+  });
+}
+
+/* ====== Delete Conversation ====== */
+function deleteConversation_(b, user) {
+  // Only admin or the annotator who uploaded can delete
+  return lock_(() => {
+    const sh = sheet_('Conversations');
+    const row = findRow_(sh, 1, b.convId);
+    if (!row) return { ok: false, error: 'Conversation not found' };
+    const vals = sh.getRange(row, 1, 1, 7).getValues()[0];
+    const annotatorId = vals[6]; // column G = annotatorId
+    if (user.role !== 'admin' && user.userId !== annotatorId) return { ok: false, error: 'Only admin or uploader can delete' };
+
+    // Delete Drive files
+    const fileIds = sh.getRange(row, 10, 1, 5).getValues()[0]; // spk1, spk2, segZip, annotation, transcript
+    fileIds.forEach(id => { if (id) try { DriveApp.getFileById(String(id)).setTrashed(true); } catch(e) {} });
+
+    // Delete conversation row
+    sh.deleteRow(row);
+
+    // Delete speaker rows
+    const spSh = sheet_('Speakers');
+    const spAll = allRows_(spSh);
+    for (let i = spAll.length - 1; i >= 0; i--) {
+      if (spAll[i].convId === b.convId) spSh.deleteRow(i + 2);
+    }
+
     return { ok: true };
   });
 }

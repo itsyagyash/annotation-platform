@@ -227,6 +227,12 @@ async function loadConversations(){
       if(c.status==='Approved'){
         const btn=el('button',{className:'btn',textContent:'View'});
         btn.onclick=()=>openAnnotation(c.convId);td.append(btn)}
+      if(currentUser.role==='admin'||c.annotatorId===currentUser.userId){
+        const dbtn=el('button',{className:'btn btn-danger',textContent:'Delete'});
+        dbtn.style.cssText='background:#e74c3c;margin-left:6px';
+        dbtn.onclick=async()=>{if(!confirm('Kya aap sach mai "'+c.convId+'" delete karna chahte ho? Drive files bhi delete ho jaayenge.')){return}
+          try{await api({action:'deleteConversation',userId:currentUser.userId,convId:c.convId});loadConversations()}catch(e){alert(e.message)}};
+        td.append(dbtn)}
       tb.append(tr)});
   }catch(e){$('#convEmpty').textContent=e.message;$('#convEmpty').style.display=''}}
 $('#refreshConvs').onclick=loadConversations;
