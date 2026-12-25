@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Audio Annotation Platform — Preview</title>
+<style>
+:root{--p:#2563eb;--p2:#1d4ed8;--g:#059669;--r:#dc2626;--y:#d97706;--bg:#f1f5f9;--card:#fff;--border:#e2e8f0;--t1:#0f172a;--t2:#475569;--t3:#94a3b8;--rad:10px;--shadow:0 1px 3px rgba(0,0,0,.08)}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.6 'Inter',system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--t1);-webkit-font-smoothing:antialiased}
+
+/* DEMO NAV */
+.demo-nav{background:var(--t1);color:#fff;text-align:center;padding:6px 8px;font-size:11px;position:sticky;top:0;z-index:200;display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap}
+.demo-nav span{opacity:.6;margin-right:4px}
+.demo-nav button{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.15);color:#fff;padding:3px 10px;border-radius:5px;cursor:pointer;font:11px inherit}
+.demo-nav button.on{background:#fff;color:var(--t1);font-weight:600}
+
+/* TOPBAR */
+.topbar{background:var(--t1);color:#fff;padding:8px 14px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:30px;z-index:50;gap:6px}
+.topbar h1{font-size:14px;font-weight:600;white-space:nowrap}
+.topbar .lang-tag{background:var(--p);padding:2px 8px;border-radius:16px;font-size:10px;font-weight:600}
+.topbar .user-info{display:flex;gap:6px;align-items:center;font-size:12px}
+.topbar .role-badge{background:rgba(255,255,255,.12);padding:2px 8px;border-radius:16px;font-size:10px;text-transform:uppercase;letter-spacing:.4px}
+.topbar button{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:#fff;padding:4px 10px;border-radius:6px;cursor:pointer;font:11px inherit}
+
+/* SIDEBAR */
+.sidebar{position:fixed;left:0;top:68px;bottom:0;width:200px;background:var(--card);border-right:1px solid var(--border);padding:10px 0;z-index:40;overflow-y:auto}
+.sidebar button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;padding:9px 16px;text-align:left;font:13px inherit;color:var(--t2);cursor:pointer;border-left:3px solid transparent;transition:all .15s}
+.sidebar button:hover{background:#f8fafc}.sidebar button.on{color:var(--p);font-weight:600;background:#eff6ff;border-left-color:var(--p)}
+.sidebar .sep{height:1px;background:var(--border);margin:6px 14px}
+.sidebar .lang-label{padding:5px 16px;font-size:10px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:.8px}
+.content{margin-left:200px;padding:16px;min-height:calc(100vh - 68px)}
+
+/* CARDS */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--rad);padding:14px;margin-bottom:12px;box-shadow:var(--shadow)}
+.card h2{font-size:14px;margin-bottom:8px;color:var(--t1);display:flex;align-items:center;gap:6px}
+.card .help{font-size:11px;color:var(--t2);margin-bottom:8px;line-height:1.5;background:#f8fafc;padding:8px 10px;border-radius:6px;border-left:3px solid var(--p)}
+
+/* STATS */
+.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:var(--rad);padding:12px;text-align:center;box-shadow:var(--shadow)}
+.stat .num{font-size:24px;font-weight:700;color:var(--p)}.stat .label{font-size:10px;color:var(--t3);margin-top:2px}
+
+/* BUTTONS */
+.btn{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--border);background:var(--card);padding:6px 12px;border-radius:6px;font:12px inherit;cursor:pointer;color:var(--t1);white-space:nowrap;transition:all .15s}
+.btn:hover{background:#f8fafc}.btn-p{background:var(--p);border-color:var(--p);color:#fff}.btn-p:hover{background:var(--p2)}
+.btn-g{background:var(--g);border-color:var(--g);color:#fff}.btn-r{background:var(--r);border-color:var(--r);color:#fff}
+.btn-sm{padding:4px 8px;font-size:11px}
+
+/* FORMS */
+input,select,textarea{font:inherit;border:1px solid var(--border);border-radius:6px;padding:7px 10px;background:var(--card);color:var(--t1);width:100%;transition:border .15s}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--p);box-shadow:0 0 0 3px rgba(37,99,235,.1)}
+label{display:block;font-size:11px;font-weight:500;color:var(--t2);margin-bottom:3px}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+
+/* TABLE */
+.badge{display:inline-block;padding:2px 8px;border-radius:16px;font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:.3px}
+.badge-uploaded{background:#dbeafe;color:#1e40af}.badge-progress{background:#fef3c7;color:#92400e}
+.badge-submitted{background:#e0e7ff;color:#3730a3}.badge-approved{background:#d1fae5;color:#065f46}
+.badge-rejected{background:#fee2e2;color:#991b1b}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{text-align:left;padding:7px 8px;background:#f8fafc;border-bottom:2px solid var(--border);font-weight:600;color:var(--t2);font-size:10px;text-transform:uppercase;letter-spacing:.4px}
+td{padding:7px 8px;border-bottom:1px solid var(--border)}
+tr:hover td{background:#f8fafc}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+
+/* LANG PROGRESS */
+.lang-progress{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+.lang-card{border:1px solid var(--border);border-radius:var(--rad);padding:12px;background:var(--card);box-shadow:var(--shadow)}
+.lang-card h3{margin-bottom:4px;font-size:13px}.lang-card .bar{height:6px;background:#e2e8f0;border-radius:3px;overflow:hidden;margin-top:4px}
+.lang-card .bar-fill{height:100%;border-radius:3px;transition:width .3s}
+.lang-card .counts{display:flex;justify-content:space-between;font-size:10px;color:var(--t3);margin-top:3px}
+
+/* STEPS */
+.steps{display:flex;gap:0;margin-bottom:14px;counter-reset:step}
+.step-item{flex:1;text-align:center;padding:8px 2px;font-size:11px;color:var(--t3);position:relative;font-weight:500}
+.step-item::before{counter-increment:step;content:counter(step);display:block;width:26px;height:26px;border-radius:50%;background:var(--border);color:var(--t2);font-weight:700;line-height:26px;margin:0 auto 3px;font-size:12px}
+.step-item.active{color:var(--p)}.step-item.active::before{background:var(--p);color:#fff}
+.step-item.done{color:var(--g)}.step-item.done::before{background:var(--g);color:#fff;content:'✓'}
+
+/* GUIDE */
+.guide-banner{background:linear-gradient(135deg,#eff6ff,#e0f2fe);border:1px solid #bfdbfe;border-radius:var(--rad);padding:12px 14px;margin-bottom:12px;font-size:12px;line-height:1.6;color:#1e40af}
+.guide-banner b{font-size:13px}
+.guide-banner ul{margin:4px 0 0 14px}
+.guide-banner li{margin:2px 0}
+
+/* WAVEFORM */
+.wave-container{background:#0f172a;border-radius:var(--rad);overflow:hidden}
+canvas{width:100%;height:120px;display:block}
+.playbar{display:flex;gap:4px;align-items:center;padding:6px 10px;background:#1e293b;flex-wrap:wrap}
+.playbar button,.playbar select{background:#334155;border:1px solid #475569;color:#e2e8f0;padding:4px 8px;border-radius:5px;font:11px inherit;cursor:pointer}
+.playbar .time{color:#94a3b8;font-size:11px;font-family:'SF Mono',Consolas,monospace}
+
+/* SEGMENTS */
+.seg-bar{display:flex;gap:3px;overflow-x:auto;padding:4px 0;-webkit-overflow-scrolling:touch}
+.seg-bar button{white-space:nowrap;font-size:10px;padding:3px 8px;border-radius:16px;border:2px solid var(--border);background:var(--card);cursor:pointer}
+.seg-bar button.done{border-color:var(--g);background:#ecfdf5}.seg-bar button.on{outline:2px solid var(--p);outline-offset:1px}
+
+/* CHIPS */
+.chips{display:flex;flex-wrap:wrap;gap:3px}
+.chips button{padding:3px 8px;border-radius:16px;font-size:10px;border:1px solid var(--border);background:var(--card);cursor:pointer;transition:all .15s}
+.chips button.on{background:var(--t1);color:#fff;border-color:var(--t1)}
+.tags button{font-size:9px;padding:2px 6px;font-family:'SF Mono',Consolas,monospace;border-radius:4px}
+textarea.transcript{width:100%;min-height:55px;font-size:14px;line-height:1.6;margin:4px 0;resize:vertical}
+.ok{color:var(--g)}.bad{color:var(--r)}
+
+/* ===== LOGIN PAGE ===== */
+#loginPage{display:none;justify-content:center;align-items:center;min-height:100vh;padding:16px;background:linear-gradient(135deg,#0f172a 0%,#1e3a5f 50%,#0f172a 100%)}
+.login-box{background:var(--card);border-radius:16px;padding:28px 24px;width:100%;max-width:380px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.login-box h1{font-size:18px;margin-bottom:2px;text-align:center;font-weight:700}
+.login-box>p{color:var(--t3);font-size:12px;margin-bottom:18px;text-align:center}
+
+/* LOGIN TABS */
+.login-tabs{display:flex;border-radius:8px;overflow:hidden;border:1px solid var(--border);margin-bottom:16px}
+.login-tabs button{flex:1;padding:9px;border:none;background:#f8fafc;cursor:pointer;font:13px inherit;color:var(--t2);font-weight:500;transition:all .15s}
+.login-tabs button.on{background:var(--p);color:#fff;font-weight:600}
+
+/* SEARCHABLE DROPDOWN */
+.lang-select-wrap{position:relative;margin-bottom:12px}
+.lang-select-btn{display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border:2px solid var(--border);border-radius:8px;background:var(--card);cursor:pointer;font:13px inherit;color:var(--t1);transition:border .15s}
+.lang-select-btn:hover{border-color:var(--p)}
+.lang-select-btn.open{border-color:var(--p);border-radius:8px 8px 0 0}
+.lang-select-btn .arrow{font-size:10px;color:var(--t3);transition:transform .2s}
+.lang-select-btn.open .arrow{transform:rotate(180deg)}
+.lang-select-btn.has-val{color:var(--t1);font-weight:500}
+.lang-select-btn.empty{color:var(--t3)}
+.lang-dropdown{position:absolute;top:100%;left:0;right:0;background:var(--card);border:2px solid var(--p);border-top:1px solid var(--border);border-radius:0 0 8px 8px;max-height:220px;overflow-y:auto;z-index:10;display:none;box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.lang-dropdown.show{display:block}
+.lang-search{padding:8px 10px;border:none;border-bottom:1px solid var(--border);border-radius:0;font-size:13px;width:100%}
+.lang-search:focus{outline:none;background:#f8fafc}
+.lang-opt{padding:8px 12px;cursor:pointer;font-size:13px;display:flex;align-items:center;gap:8px;transition:background .1s}
+.lang-opt:hover{background:#eff6ff}
+.lang-opt.selected{background:#eff6ff;color:var(--p);font-weight:600}
+.lang-opt .lang-code{font-size:10px;color:var(--t3);font-family:'SF Mono',Consolas,monospace;background:#f1f5f9;padding:1px 5px;border-radius:3px}
+.login-error{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:8px 10px;border-radius:6px;font-size:12px;margin-bottom:10px;display:none}
+
+/* HELP */
+#helpToggle{position:fixed;bottom:14px;right:14px;width:40px;height:40px;border-radius:50%;background:var(--p);color:#fff;border:none;font-size:18px;cursor:pointer;box-shadow:0 4px 12px rgba(37,99,235,.4);z-index:60;display:flex;align-items:center;justify-content:center}
+#helpPanel{display:none;position:fixed;bottom:62px;right:14px;width:320px;max-height:65vh;overflow-y:auto;background:var(--card);border:1px solid var(--border);border-radius:var(--rad);box-shadow:0 8px 30px rgba(0,0,0,.15);z-index:60;padding:14px;font-size:12px;line-height:1.6}
+#helpPanel h3{font-size:13px;color:var(--p);margin:10px 0 4px}
+#helpPanel h3:first-child{margin-top:0}
+#helpPanel kbd{background:#f1f5f9;border:1px solid var(--border);border-radius:3px;padding:1px 4px;font-size:10px;font-family:'SF Mono',Consolas,monospace}
+
+/* ADMIN EXTRAS */
+.admin-action-bar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.user-status{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}
+.user-status.active{background:var(--g)}.user-status.blocked{background:var(--r)}
+
+/* RESPONSIVE */
+@media(max-width:768px){
+  .sidebar{display:none}
+  .content{margin-left:0}
+  .topbar{flex-wrap:wrap;gap:4px}
+  .topbar h1{font-size:13px}
+  .stats-grid{grid-template-columns:repeat(2,1fr)}
+  .lang-progress{grid-template-columns:1fr}
+  .form-grid{grid-template-columns:1fr}
+  .playbar{gap:3px}
+  #helpPanel{width:calc(100vw - 28px);right:14px}
+}
+@media(max-width:400px){
+  .stats-grid{grid-template-columns:1fr 1fr}
+  .demo-nav{font-size:10px}
+  .demo-nav button{padding:2px 7px;font-size:10px}
+  .login-box{padding:20px 16px}
+}
+</style></head><body>
+
+<div class="demo-nav">
+  <span>PREVIEW</span>
+  <button class="on" onclick="show('login')">Login</button>
+  <button onclick="show('dashboard')">Dashboard</button>
+  <button onclick="show('admin')">Admin</button>
+  <button onclick="show('upload')">Upload</button>
+  <button onclick="show('annotate')">Annotate</button>
+  <button onclick="show('work')">My Work</button>
+  <button onclick="show('admin');showAdminTab('export')">Export</button>
+</div>
+
+<!-- ===== LOGIN ===== -->
+<div id="v-login"><div id="loginPage" style="display:flex">
+<div class="login-box">
+  <h1>Audio Annotation Platform</h1>
+  <p>Conversational Audio Collection</p>
+
+  <div class="login-tabs">
+    <button class="on" onclick="switchTab('annotator')">Annotator</button>
+    <button onclick="switchTab('admin')">Admin</button>
+  </div>
+
+  <!-- ANNOTATOR LOGIN -->
+  <div id="tab-annotator">
+    <label>Your Language <span style="color:var(--r)">*</span></label>
+    <div class="lang-select-wrap">
+      <div class="lang-select-btn empty" onclick="toggleLangDrop(this)">
+        <span class="lang-text">Choose your language...</span>
+        <span class="arrow">▼</span>
+      </div>
+      <div class="lang-dropdown" id="langDrop">
+        <input class="lang-search" placeholder="Search language..." oninput="filterLangs(this.value)">
+        <div id="langList"></div>
+      </div>
+    </div>
+    <div class="login-error" id="langError">Please select your language to continue.</div>
+    <label>Your User ID <span style="color:var(--r)">*</span></label>
+    <input placeholder="e.g. rahul.sharma" style="margin-bottom:12px" id="userIdInput">
+    <button class="btn btn-p" style="width:100%;justify-content:center;padding:10px;font-size:14px" onclick="tryLogin()">Login</button>
+    <p style="margin-top:12px;font-size:11px;color:var(--t3);text-align:center">New user? Just enter your ID — your account will be created automatically.</p>
+  </div>
+
+  <!-- ADMIN LOGIN -->
+  <div id="tab-admin" style="display:none">
+    <label>Admin User ID</label>
+    <input placeholder="e.g. admin" style="margin-bottom:10px">
+    <label>Admin Code</label>
+    <input type="password" placeholder="Enter admin code" style="margin-bottom:12px">
+    <button class="btn btn-p" style="width:100%;justify-content:center;padding:10px;font-size:14px" onclick="show('admin')">Login as Admin</button>
+  </div>
+</div>
+</div></div>
+
+<!-- ===== ANNOTATOR DASHBOARD ===== -->
+<div id="v-dashboard" style="display:none">
+<div class="topbar"><div style="display:flex;align-items:center;gap:6px"><h1>Audio Annotation</h1><span class="lang-tag">Hindi</span></div><div class="user-info"><span>rahul.sharma</span><span class="role-badge">annotator</span><button>Logout</button></div></div>
+<div class="sidebar"><div class="lang-label">HINDI</div><button class="on">📊 Dashboard</button><button>📋 My Work</button><button>📤 Upload New</button></div>
+<div class="content">
+  <h2 style="margin-bottom:12px;font-size:16px">Dashboard — Hindi</h2>
+  <div class="stats-grid">
+    <div class="stat"><div class="num">8</div><div class="label">Total Conversations</div></div>
+    <div class="stat"><div class="num">3</div><div class="label">Approved</div></div>
+    <div class="stat"><div class="num">2</div><div class="label">Awaiting Review</div></div>
+    <div class="stat"><div class="num">3</div><div class="label">In Progress</div></div>
+  </div>
+  <div class="card" style="margin-top:12px"><h2>Recent Activity</h2>
+    <div class="table-wrap"><table><thead><tr><th>Conv ID</th><th>Status</th><th>Topic</th><th>Date</th></tr></thead><tbody>
+      <tr><td>HI-CONV-003</td><td><span class="badge badge-progress">In Progress</span></td><td>Healthcare</td><td>24 Dec</td></tr>
+      <tr><td>HI-CONV-002</td><td><span class="badge badge-submitted">Submitted</span></td><td>Finance</td><td>23 Dec</td></tr>
+      <tr><td>HI-CONV-001</td><td><span class="badge badge-approved">Approved</span></td><td>Technology</td><td>22 Dec</td></tr>
+    </tbody></table></div>
+  </div>
+</div></div>
+
+<!-- ===== ADMIN DASHBOARD ===== -->
+<div id="v-admin" style="display:none">
+<div class="topbar" style="background:#1e293b"><div style="display:flex;align-items:center;gap:6px"><h1>Admin Panel</h1><span class="lang-tag" style="background:var(--y)">ADMIN</span></div><div class="user-info"><span>admin</span><span class="role-badge">admin</span><button>Logout</button></div></div>
+<div class="sidebar" style="top:68px"><div class="lang-label">ADMIN</div><button class="on" onclick="showAdminTab('overview')">📊 Overview</button><button onclick="showAdminTab('users')">👥 Users</button><button onclick="showAdminTab('review')">✅ Review</button><button onclick="showAdminTab('langs')">🌐 Languages</button><button onclick="showAdminTab('export')">📦 Export Data</button><div class="sep"></div><button onclick="showAdminTab('settings')">⚙ Settings</button></div>
+<div class="content">
+
+  <!-- ADMIN: OVERVIEW -->
+  <div id="admin-overview">
+  <h2 style="margin-bottom:12px;font-size:16px">All Languages — Overview</h2>
+  <div class="stats-grid" style="margin-bottom:12px">
+    <div class="stat"><div class="num">42</div><div class="label">Total Conversations</div></div>
+    <div class="stat"><div class="num">18</div><div class="label">Approved</div></div>
+    <div class="stat"><div class="num">9</div><div class="label">Pending Review</div></div>
+    <div class="stat"><div class="num">15</div><div class="label">In Progress</div></div>
+    <div class="stat"><div class="num">28</div><div class="label">Active Users</div></div>
+    <div class="stat"><div class="num" style="color:var(--r)">3</div><div class="label">Rejected</div></div>
+  </div>
+  <div class="card"><h2>Language Progress</h2>
+    <div class="lang-progress" id="adminLangGrid"></div>
+  </div>
+  <div class="card"><h2>Recent Activity — All Languages</h2>
+    <div style="margin-bottom:8px"><select style="width:160px;display:inline-block"><option>All Languages</option><option>Hindi</option><option>Bengali</option><option>Tamil</option></select> <select style="width:120px;display:inline-block"><option>All Status</option><option>Approved</option><option>Submitted</option><option>In Progress</option><option>Rejected</option></select></div>
+    <div class="table-wrap"><table><thead><tr><th>Conv ID</th><th>Language</th><th>Annotator</th><th>Status</th><th>Date</th><th>Action</th></tr></thead><tbody>
+      <tr><td>HI-CONV-003</td><td>Hindi</td><td>rahul.sharma</td><td><span class="badge badge-submitted">Submitted</span></td><td>24 Dec</td><td><button class="btn btn-sm">Review</button></td></tr>
+      <tr><td>BN-CONV-002</td><td>Bengali</td><td>arnab.das</td><td><span class="badge badge-submitted">Submitted</span></td><td>24 Dec</td><td><button class="btn btn-sm">Review</button></td></tr>
+      <tr><td>TA-CONV-001</td><td>Tamil</td><td>priya.r</td><td><span class="badge badge-approved">Approved</span></td><td>23 Dec</td><td><button class="btn btn-sm" style="opacity:.5">Done</button></td></tr>
+      <tr><td>HI-CONV-002</td><td>Hindi</td><td>rahul.sharma</td><td><span class="badge badge-approved">Approved</span></td><td>23 Dec</td><td><button class="btn btn-sm" style="opacity:.5">Done</button></td></tr>
+      <tr><td>TE-CONV-001</td><td>Telugu</td><td>sai.kumar</td><td><span class="badge badge-rejected">Rejected</span></td><td>22 Dec</td><td><button class="btn btn-sm btn-r">Re-check</button></td></tr>
+    </tbody></table></div>
+  </div>
+  </div>
+
+  <!-- ADMIN: USERS -->
+  <div id="admin-users" style="display:none">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
+    <h2 style="font-size:16px">Manage Users</h2>
+    <div style="display:flex;gap:6px"><input placeholder="Search user..." style="width:160px"> <select style="width:120px"><option>All Languages</option><option>Hindi</option><option>Bengali</option></select></div>
+  </div>
+  <div class="card"><div class="table-wrap"><table><thead><tr><th>User ID</th><th>Language</th><th>Role</th><th>Status</th><th>Conversations</th><th>Action</th></tr></thead><tbody>
+    <tr><td><span class="user-status active"></span>rahul.sharma</td><td>Hindi</td><td><span class="badge badge-progress">Annotator</span></td><td>Active</td><td>3</td><td><button class="btn btn-sm">Edit</button> <button class="btn btn-sm btn-r">Block</button></td></tr>
+    <tr><td><span class="user-status active"></span>arnab.das</td><td>Bengali</td><td><span class="badge badge-progress">Annotator</span></td><td>Active</td><td>2</td><td><button class="btn btn-sm">Edit</button> <button class="btn btn-sm btn-r">Block</button></td></tr>
+    <tr><td><span class="user-status active"></span>priya.r</td><td>Tamil</td><td><span class="badge badge-submitted">Reviewer</span></td><td>Active</td><td>5</td><td><button class="btn btn-sm">Edit</button> <button class="btn btn-sm btn-r">Block</button></td></tr>
+    <tr><td><span class="user-status blocked"></span>test.user</td><td>Hindi</td><td><span class="badge badge-progress">Annotator</span></td><td style="color:var(--r)">Blocked</td><td>0</td><td><button class="btn btn-sm btn-g">Unblock</button></td></tr>
+  </tbody></table></div></div>
+  </div>
+
+  <!-- ADMIN: REVIEW -->
+  <div id="admin-review" style="display:none">
+  <h2 style="margin-bottom:12px;font-size:16px">Review Queue</h2>
+  <div class="stats-grid" style="margin-bottom:12px">
+    <div class="stat"><div class="num" style="color:var(--y)">9</div><div class="label">Pending Review</div></div>
+    <div class="stat"><div class="num" style="color:var(--g)">18</div><div class="label">Approved Today</div></div>
+    <div class="stat"><div class="num" style="color:var(--r)">3</div><div class="label">Rejected</div></div>
+  </div>
+  <div class="card"><h2>Submitted — Ready to Review</h2>
+    <div class="table-wrap"><table><thead><tr><th>Conv ID</th><th>Language</th><th>Annotator</th><th>Duration</th><th>Segments</th><th>Submitted</th><th>Action</th></tr></thead><tbody>
+      <tr><td>HI-CONV-003</td><td>Hindi</td><td>rahul.sharma</td><td>3:42</td><td>6</td><td>24 Dec</td><td><button class="btn btn-sm btn-p">Open Review</button></td></tr>
+      <tr><td>BN-CONV-002</td><td>Bengali</td><td>arnab.das</td><td>4:01</td><td>7</td><td>24 Dec</td><td><button class="btn btn-sm btn-p">Open Review</button></td></tr>
+      <tr><td>MR-CONV-001</td><td>Marathi</td><td>sunil.p</td><td>3:55</td><td>6</td><td>23 Dec</td><td><button class="btn btn-sm btn-p">Open Review</button></td></tr>
+    </tbody></table></div>
+  </div>
+  </div>
+
+  <!-- ADMIN: LANGUAGES -->
+  <div id="admin-langs" style="display:none">
+  <h2 style="margin-bottom:12px;font-size:16px">Language Status</h2>
+  <div class="lang-progress" id="adminLangDetail"></div>
+  </div>
+
+  <!-- ADMIN: EXPORT -->
+  <div id="admin-export" style="display:none">
+  <h2 style="margin-bottom:12px;font-size:16px">Export Data</h2>
+  <div class="card"><h2>Export Annotation Data</h2>
+    <div class="help">Download all annotation data as Excel (CSV). Filter by language and status.</div>
+    <div class="form-grid" style="margin-bottom:10px">
+      <div><label>Language</label><select style="width:100%"><option value="">All Languages</option><option>Hindi</option><option>Bengali</option><option>Tamil</option><option>Telugu</option><option>Marathi</option></select></div>
+      <div><label>Status</label><select style="width:100%"><option value="">All Status</option><option>Approved</option><option>Submitted</option><option>In Progress</option><option>Rejected</option></select></div>
+      <div><label>Admin Code</label><input type="password" placeholder="Enter admin code"></div>
+    </div>
+    <button class="btn btn-p" onclick="alert('Export will download CSV file with all annotation data including: Conv ID, Language, Dialect, Topic, Status, Segments, Transcriptions, Emotions, Speaker Metadata, Audio Links')">📥 Export Excel</button>
+    <div style="margin-top:8px;font-size:11px;color:var(--t3)">CSV file includes: Conv ID, Language, Dialect, Topic, Status, Annotator, Segments, Transcriptions, Emotions, Speaker details, Audio links</div>
+  </div>
+  <div class="card"><h2>Google Drive Folders</h2>
+    <div class="help">View and access language-wise audio folders on Google Drive. Download folders as ZIP from Drive.</div>
+    <div style="margin-bottom:10px"><button class="btn btn-sm btn-p" onclick="document.getElementById('mockFolders').style.display='block'">📂 Load Folders</button> <input type="password" placeholder="Admin code" style="width:140px"></div>
+    <div id="mockFolders" style="display:none">
+      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px;margin-bottom:10px;font-size:12px">
+        <b>📁 Root Folder:</b> Audio-Annotation-Data
+        <div style="margin-top:4px"><a href="#" style="color:var(--p);font-size:11px">Open in Google Drive ↗</a></div>
+        <div style="margin-top:4px;font-size:10px;color:var(--t3)">To download: Open folder in Drive → Select all files → Click ⋮ → Download (auto-zips)</div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px">
+        <div style="border:1px solid var(--border);border-radius:8px;padding:10px;background:var(--card)">
+          <div style="font-weight:600;font-size:13px">📁 Hindi</div>
+          <div style="font-size:11px;color:var(--t3);margin:4px 0">3 conversations</div>
+          <div style="display:flex;gap:4px"><a href="#" class="btn btn-sm">Open Folder ↗</a><button class="btn btn-sm" onclick="alert('Link copied!')">Copy Link</button></div>
+        </div>
+        <div style="border:1px solid var(--border);border-radius:8px;padding:10px;background:var(--card)">
+          <div style="font-weight:600;font-size:13px">📁 Bengali</div>
+          <div style="font-size:11px;color:var(--t3);margin:4px 0">2 conversations</div>
+          <div style="display:flex;gap:4px"><a href="#" class="btn btn-sm">Open Folder ↗</a><button class="btn btn-sm" onclick="alert('Link copied!')">Copy Link</button></div>
+        </div>
+        <div style="border:1px solid var(--border);border-radius:8px;padding:10px;background:var(--card)">
+          <div style="font-weight:600;font-size:13px">📁 Tamil</div>
+          <div style="font-size:11px;color:var(--t3);margin:4px 0">5 conversations</div>
+          <div style="display:flex;gap:4px"><a href="#" class="btn btn-sm">Open Folder ↗</a><button class="btn btn-sm" onclick="alert('Link copied!')">Copy Link</button></div>
+        </div>
+        <div style="border:1px solid var(--border);border-radius:8px;padding:10px;background:var(--card)">
+          <div style="font-weight:600;font-size:13px">📁 Telugu</div>
+          <div style="font-size:11px;color:var(--t3);margin:4px 0">1 conversation</div>
+          <div style="display:flex;gap:4px"><a href="#" class="btn btn-sm">Open Folder ↗</a><button class="btn btn-sm" onclick="alert('Link copied!')">Copy Link</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  </div>
+
+  <!-- ADMIN: SETTINGS -->
+  <div id="admin-settings" style="display:none">
+  <h2 style="margin-bottom:12px;font-size:16px">Settings</h2>
+  <div class="card"><h2>Annotation Rules</h2>
+    <div class="form-grid">
+      <div><label>Min Segment Length (sec)</label><input type="number" value="30"></div>
+      <div><label>Max Segment Length (sec)</label><input type="number" value="40"></div>
+      <div><label>Min Conversation Length</label><input value="3:00"></div>
+      <div><label>Max Conversation Length</label><input value="5:00"></div>
+      <div><label>Required Audio Format</label><input value="WAV (48kHz / 24-bit)" disabled></div>
+      <div><label>Target per Language</label><input type="number" value="10"></div>
+    </div>
+    <button class="btn btn-p" style="margin-top:10px">Save Changes</button>
+  </div>
+  <div class="card"><h2>Admin Access</h2>
+    <div class="form-grid" style="max-width:300px">
+      <div><label>Change Admin Code</label><input type="password" placeholder="New admin code"></div>
+    </div>
+    <button class="btn btn-p" style="margin-top:10px">Update Code</button>
+  </div>
+  </div>
+
+</div></div>
+
+<!-- ===== UPLOAD ===== -->
+<div id="v-upload" style="display:none">
+<div class="topbar"><div style="display:flex;align-items:center;gap:6px"><h1>Audio Annotation</h1><span class="lang-tag">Hindi</span></div><div class="user-info"><span>rahul.sharma</span><span class="role-badge">annotator</span><button>Logout</button></div></div>
+<div class="sidebar"><div class="lang-label">HINDI</div><button>📊 Dashboard</button><button>📋 My Work</button><button class="on">📤 Upload New</button></div>
+<div class="content">
+  <h2 style="margin-bottom:3px">Upload New Conversation</h2>
+  <p style="font-size:12px;color:var(--t2);margin-bottom:12px">Follow these steps to upload and start annotating.</p>
+  <div class="steps"><div class="step-item done">Load Audio</div><div class="step-item done">Align</div><div class="step-item active">Fill Details</div><div class="step-item">Upload</div></div>
+  <div class="card"><h2>Step 1: Load Audio Files</h2><div class="help">Record using RODE Reporter app (48kHz, 24-bit WAV). Each speaker recorded separately. Duration: 3-5 min.</div>
+    <div class="form-grid"><div><label>Speaker 1</label><div class="ok" style="font-size:12px;padding:3px 0">✓ 48000 Hz / 24-bit / 3:42.5</div></div><div><label>Speaker 2</label><div class="ok" style="font-size:12px;padding:3px 0">✓ 48000 Hz / 24-bit / 3:42.1</div></div></div></div>
+  <div class="card"><h2>Step 2: Align Audio</h2><div class="help">Auto Align matches the two recordings. Enter offset manually if needed.</div><div class="ok" style="font-size:12px">Speaker 2 starts 0.312 seconds later. Applied.</div></div>
+  <div class="card"><h2>Step 3: Fill Details</h2><div class="help">Fill in conversation and speaker information. * = required.</div>
+    <div class="form-grid"><div><label>Language</label><input value="Hindi" disabled></div><div><label>Dialect</label><input value="Khariboli"></div><div><label>Conv ID *</label><input value="HI-CONV-003"></div><div><label>Topic *</label><select><option selected>Healthcare</option></select></div></div>
+    <h3 style="margin-top:12px;font-size:13px">Speaker 1</h3>
+    <div class="form-grid"><div><label>User ID *</label><input value="SPK-HI-005"></div><div><label>Age *</label><input value="25-30"></div><div><label>Gender *</label><select><option selected>Male</option></select></div><div><label>Native lang *</label><select><option selected>Hindi</option></select></div><div><label>State *</label><input value="Uttar Pradesh"></div><div><label>Country *</label><input value="India"></div></div>
+  </div>
+  <div class="card"><h2>Step 4: Upload</h2><div class="help">Uploads audio to Google Drive and saves the record.</div><button class="btn btn-p" style="width:100%;justify-content:center;padding:10px;font-size:14px">Upload & Start Annotating</button></div>
+</div></div>
+
+<!-- ===== ANNOTATE ===== -->
+<div id="v-annotate" style="display:none">
+<div class="topbar"><div style="display:flex;align-items:center;gap:6px"><h1>Audio Annotation</h1><span class="lang-tag">Hindi</span></div><div class="user-info"><span>rahul.sharma</span><span class="role-badge">annotator</span><button>Logout</button></div></div>
+<div class="sidebar"><div class="lang-label">HINDI</div><button>📊 Dashboard</button><button>📋 My Work</button><button>📤 Upload New</button><div class="sep"></div><button class="on">✏️ Annotate</button></div>
+<div class="content">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
+    <h2 style="font-size:15px">Annotate: HI-CONV-003</h2>
+    <div style="display:flex;gap:4px"><button class="btn btn-sm">Save Draft</button><button class="btn btn-sm btn-g">Submit for Review</button></div>
+  </div>
+  <div class="guide-banner"><b>How to annotate:</b><ul><li><b>Listen</b> — Press <kbd>Ctrl+Space</kbd></li><li><b>Cut</b> — Press <kbd>C</kbd> or click "Cut Here". Keep each segment 30-40 seconds. Don't cut mid-word.</li><li><b>Write</b> — Type exactly what each speaker said. Include code-switching as spoken.</li><li><b>Tag</b> — Pick one emotion per speaker. Add sound tags like [laugh] [cough] where you hear them.</li></ul><button style="background:none;border:none;color:#1e40af;cursor:pointer;font-size:11px;text-decoration:underline;padding:0;margin-top:2px">Got it, hide this</button></div>
+  <div class="card" style="padding:0"><div class="wave-container"><canvas id="waveCanvas"></canvas>
+    <div class="playbar"><button>▶</button><button>◀ -2s</button><select><option>Both</option><option>Spk 1</option><option>Spk 2</option></select><select><option>0.5x</option><option>0.75x</option><option selected>1x</option></select><span class="time">0:35.2 / 3:42.5</span></div></div></div>
+  <div class="card"><h2>Segments</h2><div class="help">Each segment must be under 40 seconds. Auto Cut splits at silent gaps.</div>
+    <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px"><button class="btn btn-sm">Auto Cut</button><button class="btn btn-sm">✂ Cut Here</button><button class="btn btn-sm">Remove Cut</button></div>
+    <div class="seg-bar"><button class="done on">1 · 35.2s</button><button class="done">2 · 32.8s</button><button class="done">3 · 38.1s</button><button>4 · 34.6s</button><button>5 · 36.2s</button><button>6 · 25.6s</button></div>
+    <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap"><button class="btn btn-sm btn-p">▶ Play Segment</button><button class="btn btn-sm">◀ Prev</button><button class="btn btn-sm">Next ▶</button><span style="font-size:11px;color:var(--t2)">Seg 1/6: 0:00 – 0:35</span></div></div>
+  <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Speaker 1 — Emotion</h3>
+    <div class="chips" style="margin-bottom:6px"><button class="on">neutral</button><button>happy</button><button>excited</button><button>sarcasm</button><button>angry</button><button>sad</button><button>surprised</button><button>disgust</button></div>
+    <textarea class="transcript" dir="auto">haan bhai toh mujhe batao ki aapko kya problem hai [pause] mera pet mai bahut dard ho raha hai subah se</textarea></div>
+  <div class="card"><h3 style="font-size:13px;margin-bottom:4px">Speaker 2 — Emotion</h3>
+    <div class="chips" style="margin-bottom:6px"><button>neutral</button><button>happy</button><button>excited</button><button>sarcasm</button><button>angry</button><button class="on">sad</button><button>surprised</button><button>disgust</button></div>
+    <textarea class="transcript" dir="auto">actually doctor saab [cough] mujhe kal raat se bahut taklif ho rahi hai I think kuch kharab kha liya tha</textarea></div>
+  <div class="card"><h2>Sound Tags</h2><div class="help">Click a tag to insert it in the text box above at cursor position.</div>
+    <div style="font-size:11px;color:var(--t2);margin-bottom:4px">Speaker sounds:</div>
+    <div class="chips tags" style="margin-bottom:6px"><button>[laugh]</button><button>[sigh]</button><button>[cough]</button><button>[breath]</button><button>[filler]</button><button>[pause]</button><button>[throat_clear]</button><button>[whisper]</button><button>[crying]</button><button>[overlap]</button></div>
+    <div style="font-size:11px;color:var(--t2);margin-bottom:4px">Background sounds:</div>
+    <div class="chips tags"><button>[crowd_murmur]</button><button>[music]</button><button>[tv]</button><button>[traffic]</button><button>[phone_ring]</button><button>[door]</button><button>[keyboard]</button><button>[fan_hum]</button><button>[wind]</button><button>[static]</button></div></div>
+  <div class="card"><h2>Quality Checklist</h2>
+    <label style="display:flex;gap:6px;align-items:center;margin:4px 0;font-size:12px"><input type="checkbox" checked> Natural conversation</label>
+    <label style="display:flex;gap:6px;align-items:center;margin:4px 0;font-size:12px"><input type="checkbox" checked> Code-switching present</label>
+    <label style="display:flex;gap:6px;align-items:center;margin:4px 0;font-size:12px"><input type="checkbox" checked> Natural prosody</label>
+    <label style="display:flex;gap:6px;align-items:center;margin:4px 0;font-size:12px"><input type="checkbox"> No PII</label>
+    <label style="display:flex;gap:6px;align-items:center;margin:4px 0;font-size:12px"><input type="checkbox"> No cross-channel bleed</label>
+    <label style="display:flex;gap:6px;align-items:center;margin:4px 0;font-size:12px"><input type="checkbox"> No clipping / noise / echo</label></div>
+</div></div>
+
+<!-- ===== MY WORK ===== -->
+<div id="v-work" style="display:none">
+<div class="topbar"><div style="display:flex;align-items:center;gap:6px"><h1>Audio Annotation</h1><span class="lang-tag">Hindi</span></div><div class="user-info"><span>rahul.sharma</span><span class="role-badge">annotator</span><button>Logout</button></div></div>
+<div class="sidebar"><div class="lang-label">HINDI</div><button>📊 Dashboard</button><button class="on">📋 My Work</button><button>📤 Upload New</button></div>
+<div class="content">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:6px">
+    <h2 style="font-size:16px">My Work</h2>
+    <div style="display:flex;gap:4px"><select style="width:120px"><option>All Status</option></select><button class="btn btn-sm btn-p">Refresh</button></div>
+  </div>
+  <div class="card"><div class="table-wrap"><table><thead><tr><th>Conv ID</th><th>Topic</th><th>Status</th><th>Duration</th><th>Segments</th><th>Action</th></tr></thead><tbody>
+    <tr><td><b>HI-CONV-003</b></td><td>Healthcare</td><td><span class="badge badge-progress">In Progress</span></td><td>3:42</td><td>6</td><td><button class="btn btn-sm">Annotate</button></td></tr>
+    <tr><td><b>HI-CONV-002</b></td><td>Finance</td><td><span class="badge badge-submitted">Submitted</span></td><td>4:15</td><td>7</td><td></td></tr>
+    <tr><td><b>HI-CONV-001</b></td><td>Technology</td><td><span class="badge badge-approved">Approved</span></td><td>3:58</td><td>6</td><td><button class="btn btn-sm">View</button></td></tr>
+  </tbody></table></div></div>
+</div></div>
+
+<button id="helpToggle" onclick="document.getElementById('helpPanel').style.display=document.getElementById('helpPanel').style.display==='block'?'none':'block'">?</button>
+<div id="helpPanel">
+  <h3>Quick Guide</h3><p>Annotate conversational audio recordings. Each conversation has 2 speakers recorded separately.</p>
+  <h3>How to Upload</h3><p>1. Load both WAV files<br>2. Align (auto or manual)<br>3. Fill details<br>4. Upload</p>
+  <h3>How to Annotate</h3><p>1. Listen to each segment<br>2. Write what speakers said<br>3. Pick emotion per speaker<br>4. Add sound tags<br>5. Complete checklist<br>6. Submit for review</p>
+  <h3>How to Cut Segments</h3><p>Audio must be split into 30-40 second segments.<br><b>Auto Cut</b> finds silent gaps automatically.<br>Press <kbd>C</kbd> to cut manually at current position.<br>Don't cut in the middle of a word.<br>Each segment must be under 40 seconds.</p>
+  <h3>Keyboard Shortcuts</h3><p><kbd>Ctrl</kbd>+<kbd>Space</kbd> — Play/pause<br><kbd>C</kbd> — Cut here<br><kbd>Alt</kbd>+<kbd>1-8</kbd> — Set emotion<br><kbd>Ctrl</kbd>+<kbd>←</kbd> — Rewind 2s</p>
+</div>
+
+<script>
+const LANGS=[
+  {name:'Hindi',code:'hi'},{name:'Bengali',code:'bn'},{name:'Tamil',code:'ta'},{name:'Telugu',code:'te'},
+  {name:'Marathi',code:'mr'},{name:'Kannada',code:'kn'},{name:'Gujarati',code:'gu'},{name:'Malayalam',code:'ml'},
+  {name:'Urdu',code:'ur'},{name:'Punjabi',code:'pa'},{name:'Odia',code:'or'},{name:'Nepali',code:'ne'},
+  {name:'Assamese',code:'as'},{name:'Bodo',code:'brx'},{name:'Dogri',code:'doi'},{name:'Konkani (Goan)',code:'gom'},
+  {name:'Kashmiri',code:'kas'},{name:'Maithili',code:'mai'},{name:'Manipuri',code:'mni'},{name:'Sanskrit',code:'san'},
+  {name:'Santali',code:'sat'},{name:'Sindhi',code:'snd'}
+];
+let selectedLang=null;
+
+// Build lang list
+function buildLangList(filter=''){
+  const list=document.getElementById('langList');
+  list.innerHTML='';
+  const f=filter.toLowerCase();
+  LANGS.filter(l=>!f||l.name.toLowerCase().includes(f)||l.code.includes(f)).forEach(l=>{
+    const d=document.createElement('div');
+    d.className='lang-opt'+(selectedLang===l.code?' selected':'');
+    d.innerHTML=l.name+' <span class="lang-code">'+l.code+'</span>';
+    d.onclick=()=>{
+      selectedLang=l.code;
+      const btn=document.querySelector('.lang-select-btn');
+      btn.querySelector('.lang-text').textContent=l.name;
+      btn.classList.remove('empty');btn.classList.add('has-val');
+      closeLangDrop();
+      document.getElementById('langError').style.display='none';
+    };
+    list.appendChild(d);
+  });
+}
+buildLangList();
+
+function toggleLangDrop(btn){
+  const dd=document.getElementById('langDrop');
+  const isOpen=dd.classList.contains('show');
+  if(isOpen){closeLangDrop()}
+  else{dd.classList.add('show');btn.classList.add('open');dd.querySelector('.lang-search').value='';buildLangList();dd.querySelector('.lang-search').focus()}
+}
+function closeLangDrop(){
+  document.getElementById('langDrop').classList.remove('show');
+  document.querySelector('.lang-select-btn').classList.remove('open');
+}
+function filterLangs(v){buildLangList(v)}
+
+// Close dropdown on outside click
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.lang-select-wrap'))closeLangDrop();
+});
+
+function tryLogin(){
+  const uid=document.getElementById('userIdInput').value.trim();
+  if(!selectedLang){
+    document.getElementById('langError').style.display='block';
+    return;
+  }
+  if(!uid){alert('Please enter your User ID.');return}
+  show('dashboard');
+}
+
+function switchTab(t){
+  document.querySelectorAll('.login-tabs button').forEach(b=>b.classList.remove('on'));
+  document.getElementById('tab-annotator').style.display=t==='annotator'?'block':'none';
+  document.getElementById('tab-admin').style.display=t==='admin'?'block':'none';
+  event.target.classList.add('on');
+}
+
+// Admin tabs
+function showAdminTab(t){
+  ['overview','users','review','langs','export','settings'].forEach(x=>{
+    const el=document.getElementById('admin-'+x);if(el)el.style.display=x===t?'block':'none';
+  });
+  document.querySelectorAll('#v-admin .sidebar button').forEach((b,i)=>{
+    const tabs=['overview','users','review','langs','export','settings'];
+    b.classList.toggle('on',tabs[i]===t);
+  });
+}
+
+// Build admin lang cards
+const adminLangs=[
+  {name:'Hindi',done:3,total:10,color:'var(--g)'},
+  {name:'Bengali',done:2,total:10,color:'var(--p)'},
+  {name:'Tamil',done:5,total:10,color:'var(--g)'},
+  {name:'Telugu',done:1,total:10,color:'var(--y)'},
+  {name:'Marathi',done:1,total:10,color:'var(--y)'},
+  {name:'Kannada',done:0,total:10,color:'var(--t3)'},
+  {name:'Gujarati',done:2,total:10,color:'var(--p)'},
+  {name:'Malayalam',done:4,total:10,color:'var(--g)'},
+  {name:'Urdu',done:0,total:10,color:'var(--t3)'},
+  {name:'Punjabi',done:1,total:10,color:'var(--y)'}
+];
+function renderAdminLangs(containerId){
+  const c=document.getElementById(containerId);if(!c)return;
+  c.innerHTML=adminLangs.map(l=>`<div class="lang-card"><h3>${l.name}</h3><div style="display:flex;justify-content:space-between;align-items:baseline"><div style="font-size:22px;font-weight:700;color:${l.color}">${l.done}/${l.total}</div><div style="font-size:10px;color:var(--t3)">${Math.round(l.done/l.total*100)}%</div></div><div class="bar"><div class="bar-fill" style="width:${l.done/l.total*100}%;background:${l.color}"></div></div><div class="counts"><span>Done: ${l.done}</span><span>Left: ${l.total-l.done}</span></div></div>`).join('');
+}
+renderAdminLangs('adminLangGrid');
+renderAdminLangs('adminLangDetail');
+
+// Waveform
+const c=document.getElementById('waveCanvas');
+if(c){c.width=c.clientWidth*2;c.height=240;const g=c.getContext('2d');g.scale(2,2);const w=c.width/2,h=c.height/2;g.fillStyle='#0f172a';g.fillRect(0,0,w,h);
+  for(let k=0;k<2;k++){g.fillStyle=k?'#fb923c':'#60a5fa';const mid=h/4+k*h/2;for(let x=0;x<w;x++){const m=(.15+.5*Math.abs(Math.sin(x*.02+k*7)))*(.3+.7*Math.random());g.fillRect(x,mid-m*h/4,1,Math.max(1,m*h/2))}}
+  [.16,.31,.48,.63,.79].forEach(p=>{g.fillStyle='#34d399';g.fillRect(p*w-1,0,3,h)});g.fillStyle='#fff';g.fillRect(.16*w,0,2,h)}
+
+// View switching
+function show(p){
+  document.querySelectorAll('[id^="v-"]').forEach(v=>v.style.display='none');
+  document.getElementById('v-'+p).style.display='block';
+  if(p==='login')document.getElementById('loginPage').style.display='flex';
+  document.querySelectorAll('.demo-nav button').forEach(b=>{
+    const t=b.textContent.toLowerCase().replace(/\s/g,'');
+    b.className=(t===p||t.includes(p))?'on':'';
+  });
+  document.getElementById('helpPanel').style.display='none';
+}
+</script>
+</body></html>

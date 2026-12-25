@@ -1,0 +1,794 @@
+"use strict";
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const el=(t,p={},...kids)=>{const e=Object.assign(document.createElement(t),p);e.append(...kids);return e};
+
+/* ====== CONSTANTS ====== */
+const LANGS={Hindi:'hi',Bengali:'bn',Tamil:'ta',Telugu:'te',Marathi:'mr',Kannada:'kn',Gujarati:'gu',Malayalam:'ml',Urdu:'ur',Punjabi:'pa',Odia:'or',Nepali:'ne',Assamese:'as',Bodo:'brx',Dogri:'doi','Konkani (Goan)':'gom',Kashmiri:'kas',Maithili:'mai',Manipuri:'mni',Sanskrit:'san',Santali:'sat',Sindhi:'snd'};
+const EMO=['neutral','happy','excited','sarcasm','angry','sad','surprised','disgust'];
+const PTAGS=['laugh','sigh','cough','breath','filler','pause','throat_clear','whisper','crying','overlap'];
+const ATAGS=['crowd_murmur','music','tv','traffic','phone_ring','door','keyboard','fan_hum','wind','static'];
+const TOPICS=['Healthcare','Finance','Customer service','Technology','Food ordering','Retail','General everyday'];
+const FORMATS=['Spoken (unnormalised)','Written (normalised)','Paired (both)'];
+const RULE_NAMES={rate:'Sample rate (Hz)',bits:'Bit depth',channels:'Channels per file',minDur:'Min duration (sec)',maxDur:'Max duration (sec)',maxSeg:'Max segment (sec)',targetMin:'Auto cut target from (sec)'};
+const STATUS_CLASSES={Uploaded:'badge-uploaded','In Progress':'badge-progress',Submitted:'badge-submitted','Under Review':'badge-review',Approved:'badge-approved',Rework:'badge-rework'};
+
+/* ====== STATE ====== */
+let currentUser=null, userLanguage='', rules={rate:48000,bits:24,channels:1,minDur:180,maxDur:300,maxSeg:40,targetMin:30};
+let spk=[null,null], pad=[0,0], total=0, segs=[], cur=0, quiet=[], voiced=[[],[]], peaks=[[],[]], urls={};
+let meta={conv:{},spk:[{},{}],ok:{}};
+let stopAt=null, focusBox=null, currentConvId=null, uploadedFileIds={};
+const au=$('#au'), FR=0.02, T=s=>`${Math.floor(s/60)}:${(s%60).toFixed(1).padStart(4,'0')}`;
+
+/* ====== API ====== */
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function api(body,tries=6){
+  if(!API_URL){throw Error('Server not set up. Ask admin to follow SETUP.md.')}
+  for(let i=0;;i++){let j;
+    try{const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});j=await r.json()}
+    catch(e){j={ok:false,retry:true,error:'Network error — check your connection'}}
+    if(j.ok)return j;if(!j.retry||i>=tries-1)throw Error(j.error||'Server error');
+    await sleep(Math.min(30000,1000*2**i)*(.5+Math.random()))}}
+
+/* ====== LOGIN ====== */
+let selectedLoginLang='';
+
+// Build searchable language dropdown
+(function buildLangDropdown(){
+  const list=$('#langOptionsList');if(!list)return;
+  renderLangOptions('');
+})();
+
+function renderLangOptions(filter){
+  const list=$('#langOptionsList');if(!list)return;
+  list.innerHTML='';
+  const f=filter.toLowerCase();
+  Object.entries(LANGS).filter(([name,code])=>!f||name.toLowerCase().includes(f)||code.includes(f)).forEach(([name,code])=>{
+    const opt=el('div',{className:'lang-opt'+(selectedLoginLang===name?' selected':'')});
+    opt.innerHTML=name+' <span class="lang-code">'+code+'</span>';
+    opt.onclick=()=>{
+      selectedLoginLang=name;
+      const btn=$('#langSelectBtn');
+      $('#langSelectText').textContent=name;
+      btn.classList.add('has-val');
+      closeLangDropdown();
+      $('#langError').style.display='none';
+    };
+    list.append(opt);
+  });
+}
+function filterLangOptions(v){renderLangOptions(v)}
+
+function toggleLangDropdown(){
+  const dd=$('#langDropdown'),btn=$('#langSelectBtn');
+  if(dd.classList.contains('show')){closeLangDropdown()}
+  else{dd.classList.add('show');btn.classList.add('open');const si=$('#langSearchInput');si.value='';renderLangOptions('');si.focus()}
+}
+function closeLangDropdown(){
+  const dd=$('#langDropdown');if(dd)dd.classList.remove('show');
+  const btn=$('#langSelectBtn');if(btn)btn.classList.remove('open');
+}
+document.addEventListener('click',e=>{if(!e.target.closest('.lang-select-wrap'))closeLangDropdown()});
+
+// Login tab switching
+window.switchLoginTab=function(t){
+  $('#tabAnnotator').classList.toggle('on',t==='annotator');
+  $('#tabAdmin').classList.toggle('on',t==='admin');
+  $('#loginTabAnnotator').style.display=t==='annotator'?'block':'none';
+  $('#loginTabAdmin').style.display=t==='admin'?'block':'none';
+};
+
+// Annotator login
+$('#loginBtn').onclick=async()=>{
+  const uid=$('#loginId').value.trim();
+  if(!uid){$('#loginErr').textContent='Please enter your User ID';return}
+  if(!selectedLoginLang){$('#langError').style.display='block';return}
+
+  if(!API_URL){$('#loginErr').textContent='Server not set up. Ask admin to follow SETUP.md.';return}
+  $('#loginBtn').disabled=true;$('#loginErr').textContent='Logging in...';
+  try{
+    const r=await api({action:'login',userId:uid,language:selectedLoginLang});
+    currentUser=r.user;rules=r.rules||rules;
+    userLanguage=selectedLoginLang;
+    localStorage.setItem('aap_userId',uid);
+    localStorage.setItem('aap_userLang',userLanguage);
+    showApp();
+  }catch(e){$('#loginErr').textContent=e.message}
+  $('#loginBtn').disabled=false};
+$('#loginId').onkeydown=e=>{if(e.key==='Enter')$('#loginBtn').click()};
+
+// Admin login
+$('#adminLoginBtn').onclick=async()=>{
+  const uid=$('#adminLoginId').value.trim();
+  const code=$('#adminLoginCode').value.trim();
+  if(!uid){$('#adminLoginErr').textContent='Please enter admin User ID';return}
+  if(!code){$('#adminLoginErr').textContent='Please enter admin code';return}
+
+  if(!API_URL){$('#adminLoginErr').textContent='Server not set up. Ask admin to follow SETUP.md.';return}
+  $('#adminLoginBtn').disabled=true;$('#adminLoginErr').textContent='Logging in...';
+  try{
+    const r=await api({action:'login',userId:uid,adminCode:code});
+    currentUser=r.user;rules=r.rules||rules;
+    userLanguage=''; // Admin sees all languages
+    localStorage.setItem('aap_userId',uid);
+    localStorage.setItem('aap_userLang','');
+    showApp();
+  }catch(e){$('#adminLoginErr').textContent=e.message}
+  $('#adminLoginBtn').disabled=false};
+$('#adminLoginCode').onkeydown=e=>{if(e.key==='Enter')$('#adminLoginBtn').click()};
+
+// Logout
+$('#logoutBtn').onclick=()=>{currentUser=null;userLanguage='';selectedLoginLang='';localStorage.removeItem('aap_userId');localStorage.removeItem('aap_userLang');$('#app').style.display='none';$('#loginPage').style.display='flex';$('#langSelectText').textContent='Choose your language...';$('#langSelectBtn').classList.remove('has-val')};
+
+// Auto-login
+(async()=>{const uid=localStorage.getItem('aap_userId');if(uid&&API_URL){
+  try{const r=await api({action:'login',userId:uid});currentUser=r.user;rules=r.rules||rules;
+    userLanguage=localStorage.getItem('aap_userLang')||'';showApp()}
+  catch(e){}}})();
+
+function showApp(){
+  $('#loginPage').style.display='none';$('#app').style.display='block';
+  $('#userName').textContent=currentUser.name||currentUser.userId;
+  $('#userRole').textContent=currentUser.role;
+  // Language tag in topbar
+  const isAdmin=currentUser.role==='admin';
+  $('#topLang').textContent=userLanguage||'All Languages';
+  $('#topLang').style.display=isAdmin&&!userLanguage?'none':'';
+  // Sidebar language label
+  $('#sidebarLang').textContent=userLanguage?userLanguage.toUpperCase():'ALL LANGUAGES';
+  // Show/hide admin nav
+  if(isAdmin){$('#navUsers').style.display='';$('#navExport').style.display='';$('#navRules').style.display='';$('#adminSep').style.display=''}
+  // Dashboard title
+  $('#dashTitle').textContent=isAdmin&&!userLanguage?'Admin Dashboard':'Dashboard — '+userLanguage;
+  // Populate lang filters
+  const sel=$('#filterLang');sel.innerHTML='<option value="">All Languages</option>';
+  if(isAdmin){Object.keys(LANGS).forEach(l=>sel.append(el('option',{value:l,textContent:l})))}
+  else{sel.innerHTML=`<option value="${userLanguage}">${userLanguage}</option>`;sel.disabled=true}
+  loadDashboard();navTo('dashboard');
+}
+
+/* ====== RESPONSIVE SIDEBAR ====== */
+$('#menuToggle').onclick=()=>{$('#sidebar').classList.toggle('open')};
+// Close sidebar when clicking outside on mobile
+document.addEventListener('click',e=>{
+  if(window.innerWidth<=900&&$('#sidebar').classList.contains('open')&&
+    !$('#sidebar').contains(e.target)&&!$('#menuToggle').contains(e.target))
+    $('#sidebar').classList.remove('open')});
+
+/* ====== HELP PANEL ====== */
+$('#helpToggle').onclick=()=>{const p=$('#helpPanel');p.style.display=p.style.display==='block'?'none':'block'};
+document.addEventListener('click',e=>{
+  if(!$('#helpPanel').contains(e.target)&&!$('#helpToggle').contains(e.target))
+    $('#helpPanel').style.display='none'});
+
+/* ====== NAVIGATION ====== */
+function navTo(page){
+  $$('.page').forEach(p=>p.style.display='none');
+  const pg=$('#pg-'+page);if(pg)pg.style.display='';
+  $$('.sidebar button').forEach(b=>b.classList.toggle('on',b.dataset.page===page));
+  if(window.innerWidth<=900)$('#sidebar').classList.remove('open');
+  if(page==='dashboard')loadDashboard();
+  if(page==='conversations')loadConversations();
+  if(page==='upload')initUpload();
+  if(page==='rules')initRules();
+  if(page==='users')loadUsers();
+  if(page==='export')initExport();
+}
+$$('.sidebar button[data-page]').forEach(b=>b.onclick=()=>navTo(b.dataset.page));
+
+/* ====== DASHBOARD ====== */
+async function loadDashboard(){
+  try{
+    const r=await api({action:'dashboard',userId:currentUser.userId,language:userLanguage});
+    const stats=r.stats||{};
+    // Filter by user's language if not admin
+    const langs=Object.keys(stats).filter(l=>!userLanguage||l===userLanguage);
+    // Top stats
+    let totalConv=0,totalApproved=0,totalSubmitted=0,totalInProg=0;
+    langs.forEach(l=>{const s=stats[l];totalConv+=s.total;totalApproved+=s.approved;totalSubmitted+=s.submitted;totalInProg+=s.inProgress});
+    $('#topStats').innerHTML='';
+    [{num:totalConv,label:'Total Conversations'},{num:totalApproved,label:'Approved'},{num:totalSubmitted,label:'Awaiting Review'},{num:totalInProg,label:'In Progress'},
+     ...(currentUser.role==='admin'?[{num:r.totalUsers||0,label:'Active Users'}]:[])]
+      .forEach(s=>{$('#topStats').append(el('div',{className:'stat',innerHTML:`<div class="num">${s.num}</div><div class="label">${s.label}</div>`}))});
+    // Language progress
+    const lp=$('#langProgress');lp.innerHTML='';$('#langEmpty').style.display=langs.length?'none':'';
+    langs.sort().forEach(l=>{const s=stats[l],pct=s.total?Math.round(s.approved/s.total*100):0;
+      lp.append(el('div',{className:'lang-card',innerHTML:`<h3>${l}</h3><div style="font-size:24px;font-weight:700;color:var(--p)">${s.approved}/${s.total}</div><div class="bar"><div class="bar-fill" style="width:${pct}%"></div></div><div class="counts"><span>Approved: ${s.approved}</span><span>Pending: ${s.total-s.approved}</span></div>`}))});
+    // Recent (admin or user's own)
+    const recent=r.recentConversations?.filter(c=>!userLanguage||c.language===userLanguage);
+    if(recent&&recent.length){
+      $('#recentCard').style.display='';
+      const tb=$('#recentTable tbody');tb.innerHTML='';
+      recent.forEach(c=>{
+        const tr=el('tr');tr.innerHTML=`<td>${esc(c.convId)}</td><td>${esc(c.language)}</td><td><span class="badge ${STATUS_CLASSES[c.status]||''}">${esc(c.status)}</span></td><td>${esc(c.annotatorId)}</td><td>${c.uploadDate?new Date(c.uploadDate).toLocaleDateString():''}</td>`;
+        tb.append(tr)});
+    }else{$('#recentCard').style.display='none'}
+  }catch(e){$('#topStats').innerHTML=`<div class="bad">${esc(e.message)}</div>`}}
+function esc(s){const d=document.createElement('div');d.textContent=s||'';return d.innerHTML}
+
+/* ====== CONVERSATIONS LIST ====== */
+async function loadConversations(){
+  try{
+    const langFilter=userLanguage||$('#filterLang').value;
+    const r=await api({action:'myConversations',userId:currentUser.userId,language:langFilter,status:$('#filterStatus').value});
+    const tb=$('#convTable tbody');tb.innerHTML='';$('#convEmpty').style.display=r.conversations.length?'none':'';
+    r.conversations.forEach(c=>{
+      const tr=el('tr');
+      tr.innerHTML=`<td><b>${esc(c.convId)}</b></td><td>${esc(c.language)}</td><td>${esc(c.topic)}</td><td><span class="badge ${STATUS_CLASSES[c.status]||''}">${esc(c.status)}</span></td><td>${esc(c.annotatorId)}</td><td>${c.duration?T(c.duration):'-'}</td><td>${c.segCount||'-'}</td><td></td>`;
+      const td=tr.lastChild;
+      if(['Uploaded','In Progress','Rework'].includes(c.status)&&(currentUser.role==='admin'||c.annotatorId===currentUser.userId)){
+        const btn=el('button',{className:'btn',textContent:'Annotate'});
+        btn.onclick=()=>openAnnotation(c.convId);td.append(btn)}
+      if(['Submitted','Under Review'].includes(c.status)&&(currentUser.role==='admin'||currentUser.role==='reviewer')){
+        const btn=el('button',{className:'btn',textContent:'Review'});
+        btn.onclick=()=>openReview(c.convId);td.append(btn)}
+      if(c.status==='Approved'){
+        const btn=el('button',{className:'btn',textContent:'View'});
+        btn.onclick=()=>openAnnotation(c.convId);td.append(btn)}
+      tb.append(tr)});
+  }catch(e){$('#convEmpty').textContent=e.message;$('#convEmpty').style.display=''}}
+$('#refreshConvs').onclick=loadConversations;
+$('#filterLang').onchange=$('#filterStatus').onchange=loadConversations;
+
+/* ====== WAV PARSER ====== */
+async function readWav(file){
+  const buf=await file.arrayBuffer(),v=new DataView(buf),id=o=>String.fromCharCode(...new Uint8Array(buf,o,4));
+  if(buf.byteLength<44||id(0)!=='RIFF'||id(8)!=='WAVE')throw Error('Not a valid WAV file');
+  let o=12,fmt,off,len;
+  while(o+8<=buf.byteLength){const k=id(o),n=v.getUint32(o+4,true);
+    if(k==='fmt '){let tag=v.getUint16(o+8,true);if(tag===0xFFFE)tag=v.getUint16(o+32,true);
+      fmt={tag,channels:v.getUint16(o+10,true),rate:v.getUint32(o+12,true),bits:v.getUint16(o+22,true)}}
+    if(k==='data'){off=o+8;len=Math.min(n,buf.byteLength-o-8)}o+=8+n+(n&1)}
+  if(!fmt||off===undefined)throw Error('WAV file is corrupted');
+  return{file,...fmt,bytes:new Uint8Array(buf,off,len),n:Math.floor(len/(fmt.channels*fmt.bits/8))}}
+function formatErrors(w){const e=[];
+  if(w.tag!==1)e.push('Must be uncompressed PCM WAV');
+  if(w.rate!==rules.rate)e.push(`Sample rate is ${w.rate} Hz, need ${rules.rate} Hz`);
+  if(w.bits!==rules.bits)e.push(`${w.bits}-bit detected, need ${rules.bits}-bit`);
+  if(w.channels!==rules.channels)e.push(`${w.channels} channel(s), need ${rules.channels}`);
+  const d=w.n/w.rate;if(d<rules.minDur||d>rules.maxDur)e.push(`Length ${T(d)}, must be ${T(rules.minDur)} to ${T(rules.maxDur)}`);
+  return e}
+function toFloat(w){const b=w.bytes,B=w.bits/8,step=B*w.channels,x=new Float32Array(w.n);
+  for(let i=0,p=0;i<w.n;i++,p+=step){let s=0;
+    if(B===2)s=((b[p]|b[p+1]<<8)<<16>>16)/32768;else if(B===3)s=((b[p]|b[p+1]<<8|b[p+2]<<16)<<8>>8)/8388608;
+    else if(B===4)s=(b[p]|b[p+1]<<8|b[p+2]<<16|b[p+3]<<24)/2147483648;x[i]=s}return x}
+function wavHeader(len,rate,bits,ch){const h=new DataView(new ArrayBuffer(44)),s=(o,t)=>[...t].forEach((c,i)=>h.setUint8(o+i,c.charCodeAt(0)));
+  s(0,'RIFF');h.setUint32(4,36+len,true);s(8,'WAVE');s(12,'fmt ');h.setUint32(16,16,true);h.setUint16(20,1,true);h.setUint16(22,ch,true);
+  h.setUint32(24,rate,true);h.setUint32(28,rate*ch*bits/8,true);h.setUint16(32,ch*bits/8,true);h.setUint16(34,bits,true);s(36,'data');h.setUint32(40,len,true);return new Uint8Array(h.buffer)}
+
+/* ====== ANALYSIS ====== */
+function fft(re,im,inv){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+  for(let L=2;L<=n;L<<=1){const a=(inv?2:-2)*Math.PI/L,wr=Math.cos(a),wi=Math.sin(a);for(let i=0;i<n;i+=L){let cr=1,ci=0;for(let k=0;k<L/2;k++){
+    const p=i+k,q=p+L/2,tr=re[q]*cr-im[q]*ci,ti=re[q]*ci+im[q]*cr;re[q]=re[p]-tr;im[q]=im[p]-ti;re[p]+=tr;im[p]+=ti;const c=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=c}}}}
+function highBand(x,rate){const N=4096;let all=0,hi=0;const step=Math.max(N,Math.floor(x.length/60));
+  for(let s=0;s+N<=x.length;s+=step){const re=new Float64Array(N),im=new Float64Array(N);
+    for(let i=0;i<N;i++)re[i]=x[s+i]*(.5-.5*Math.cos(2*Math.PI*i/(N-1)));fft(re,im);
+    for(let k=1;k<N/2;k++){const p=re[k]**2+im[k]**2;all+=p;if(k*rate/N>10000)hi+=p}}
+  return 10*Math.log10((hi+1e-20)/(all+1e-20))}
+function findOffset(){
+  const q=Math.max(1,Math.round(spk[0].rate/8000)),sr=spk[0].rate/q;
+  const dec=(x,s,n)=>{const y=new Float64Array(n);for(let i=0;i<n;i++){let a=0;for(let k=0;k<q;k++)a+=x[s+i*q+k]||0;y[i]=a/q}return y};
+  const len=Math.min(spk[0].n,spk[1].n),win=Math.min(Math.floor(30*sr),Math.floor(len/q)),res=[];
+  for(const pos of [0,.25,.5,.75,1]){const s=Math.floor(pos*(len-win*q));const a=dec(spk[0].x,s,win),b=dec(spk[1].x,s,win);
+    let N=1;while(N<2*win)N*=2;const ar=new Float64Array(N),ai=new Float64Array(N),br=new Float64Array(N),bi=new Float64Array(N);ar.set(a);br.set(b);
+    let ea=0,eb=0;for(let i=0;i<win;i++){ea+=a[i]*a[i];eb+=b[i]*b[i]}
+    fft(ar,ai);fft(br,bi);for(let i=0;i<N;i++){const r=ar[i]*br[i]+ai[i]*bi[i],m=ai[i]*br[i]-ar[i]*bi[i];ar[i]=r;ai[i]=m}fft(ar,ai,true);
+    let best=0,lag=0;const M=Math.min(Math.floor(10*sr),win-1);for(let l=-M;l<=M;l++){const c=Math.abs(ar[(l+N)%N]);if(c>best){best=c;lag=l}}
+    res.push({d:lag/sr,score:best/N/(Math.sqrt(ea*eb)+1e-12)})}
+  const good=res.filter(r=>r.score>.1).map(r=>r.d).sort((a,b)=>a-b);
+  if(good.length<3)return null;const med=good[good.length>>1];
+  return good.filter(d=>Math.abs(d-med)<.05).length>=3?med:null}
+const pct=(a,p)=>{const s=Float32Array.from(a).sort();return s[Math.floor(p*(s.length-1))]};
+function levels(x){const h=Math.round(FR*rules.rate),n=Math.floor(x.length/h),db=new Float32Array(n),pk=new Float32Array(n);let clip=0;
+  for(let i=0;i<n;i++){let e=0,m=0;for(let k=i*h;k<(i+1)*h;k++){const v=x[k];e+=v*v;const a=Math.abs(v);if(a>m)m=a;if(a>=.999)clip++}db[i]=10*Math.log10(e/h+1e-12);pk[i]=m}
+  const floor=pct(db,.1),loud=pct(db,.95);return{db,pk,clip,floor,loud,thr:floor+.3*(loud-floor)}}
+
+/* ====== UPLOAD PAGE ====== */
+function initUpload(){
+  resetAudio();uploadedFileIds={};currentConvId=null;
+  meta={conv:{language:userLanguage,dialect:'',id:'',topic:'',date:new Date().toISOString().slice(0,10),format:FORMATS[0],annotator:currentUser.userId},spk:[{country:'India'},{country:'India'}],ok:{}};
+  updateUploadSteps(0);
+  $('#ruleText').textContent=`Accepted: ${rules.rate/1000} kHz, ${rules.bits}-bit, ${rules.channels===1?'mono':rules.channels+' ch'} WAV, ${rules.minDur/60}-${rules.maxDur/60} min`;
+  $('#report').innerHTML='';$('#syncCard').style.display='none';$('#detailsCard').style.display='none';$('#uploadActions').style.display='none';$('#uploadMsg').textContent='';
+  buildConvForm();buildSpkForms();
+}
+
+function updateUploadSteps(step){
+  const steps=$$('#uploadSteps .step-item');
+  steps.forEach((s,i)=>{s.classList.remove('active','done');if(i<step)s.classList.add('done');if(i===step)s.classList.add('active')})}
+
+function buildConvForm(){
+  const box=$('#convForm');box.innerHTML='';const c=meta.conv;
+  if(currentUser.role==='admin'||!userLanguage){
+    formField(box,c,'language','Language *',Object.keys(LANGS));
+  }else{
+    // Non-admin: language is fixed
+    c.language=userLanguage;
+    const wrap=el('div');wrap.append(el('label',{textContent:'Language'}));
+    wrap.append(el('input',{value:userLanguage,disabled:true}));box.append(wrap);
+  }
+  formField(box,c,'dialect','Dialect / Region');
+  formField(box,c,'id','Conversation ID * (e.g. HI-CONV-001)');
+  formField(box,c,'topic','Topic *',TOPICS);
+  formField(box,c,'date','Recording Date',null,'date');
+  formField(box,c,'format','Transcription Format',FORMATS);
+}
+function buildSpkForms(){
+  for(const k of [0,1]){const box=$('#spkForm'+k);box.innerHTML='';const s=meta.spk[k];
+    formField(box,s,'userId','User ID * (not real name)');
+    formField(box,s,'age','Age or age range *');
+    formField(box,s,'gender','Gender *',['Male','Female','Other']);
+    formField(box,s,'native','Native language *',Object.keys(LANGS));
+    formField(box,s,'state','State *');
+    formField(box,s,'country','Country *')}}
+function formField(box,obj,key,label,opts,type){
+  const wrap=el('div');const lab=el('label',{textContent:label});let inp;
+  if(opts){inp=el('select',{},el('option',{value:'',textContent:'-- Select --'}),...opts.map(o=>el('option',{value:o,textContent:o})))}
+  else inp=el('input',{type:type||'text'});
+  inp.value=obj[key]||'';inp.oninput=()=>{obj[key]=inp.value;saveLocal()};
+  wrap.append(lab,inp);box.append(wrap)}
+
+/* ====== AUDIO LOAD ====== */
+async function loadAudio(k,file){
+  if(!file)return;spk[k]=null;resetAudio();
+  const box=$('#report');const id='rep'+k;const old=document.getElementById(id);if(old)old.remove();
+  const r=el('div',{id});r.append(el('b',{textContent:`Speaker ${k+1}: ${file.name}`}));box.append(r);
+  const line=(t,c)=>r.append(el('div',{className:c,style:'font-size:13px;margin:2px 0',textContent:t}));
+  try{const w=await readWav(file),err=formatErrors(w);
+    if(err.length){err.forEach(e=>line('✗ '+e,'bad'));line('File rejected. Record again in correct format.','bad');return}
+    w.x=toFloat(w);w.lv=levels(w.x);spk[k]=w;
+    line(`✓ ${w.rate} Hz / ${w.bits}-bit / ${T(w.n/w.rate)}`,'ok');
+    if(w.lv.clip>50)line('⚠ Audio is clipping — check microphone level','warn');
+    if(w.lv.floor>-35||w.lv.loud-w.lv.floor<15)line('⚠ High background noise detected','warn');
+    if(w.rate>=44100&&highBand(w.x,w.rate)<-70)line('⚠ Looks upsampled — record natively at 48kHz','warn');
+  }catch(e){line('✗ '+e.message,'bad')}
+  if(spk[0]&&spk[1])onBothLoaded()}
+$('#f0').onchange=e=>loadAudio(0,e.target.files[0]);
+$('#f1').onchange=e=>loadAudio(1,e.target.files[0]);
+
+function resetAudio(){segs=[];total=0;au.pause();au.removeAttribute('src');Object.values(urls).forEach(URL.revokeObjectURL);urls={}}
+function onBothLoaded(){
+  updateUploadSteps(1);
+  $('#syncCard').style.display='';$('#detailsCard').style.display='';$('#uploadActions').style.display='';
+  const d=findOffset();$('#syncMsg').className=d===null?'warn':'ok';
+  $('#syncMsg').textContent=d===null?'Auto align failed. Listen for the clap and set offset manually, or leave at 0.':'Speaker 2 starts '+d.toFixed(3)+' seconds later. Applied.';
+  $('#offset').value=d===null?0:d.toFixed(3);applyOffset();
+  updateUploadSteps(2);}
+
+function applyOffset(keep){
+  const d=Math.round((+$('#offset').value||0)*rules.rate);pad=d>0?[0,d]:[-d,0];
+  total=Math.max(spk[0].n+pad[0],spk[1].n+pad[1])/rules.rate;
+  const h=Math.round(FR*rules.rate),n=Math.floor(total/FR);quiet=new Uint8Array(n);
+  for(const k of [0,1]){voiced[k]=new Uint8Array(n);peaks[k]=new Float32Array(n);const o=Math.round(pad[k]/h),l=spk[k].lv;
+    for(let i=0;i<l.db.length&&i+o<n;i++){voiced[k][i+o]=l.db[i]>l.thr;peaks[k][i+o]=l.pk[i]}}
+  for(let i=0;i<n;i++)quiet[i]=!voiced[0][i]&&!voiced[1][i];
+  Object.values(urls).forEach(URL.revokeObjectURL);urls={};setSrc($('#srcSelect').value);
+  if(!keep)autoCut()}
+$('#autoSync').onclick=()=>{if(confirm('Auto align will rebuild all cuts and clear your text. Continue?')){const d=findOffset();$('#syncMsg').className=d===null?'warn':'ok';$('#syncMsg').textContent=d===null?'Auto align failed.':'Speaker 2 is '+d.toFixed(3)+' sec late. Applied.';$('#offset').value=d===null?0:d.toFixed(3);applyOffset()}};
+$('#applyOff').onclick=()=>{if(confirm('This will rebuild all cuts. Continue?'))applyOffset()};
+
+/* ====== UPLOAD TO DRIVE ====== */
+const b64=u=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result.split(',')[1]);f.readAsDataURL(new Blob([u]))});
+const CHUNK=4*1024*1024;
+
+$('#uploadDriveBtn').onclick=async()=>{
+  const c=meta.conv;
+  if(!c.language){$('#uploadMsg').textContent='Please select a language';$('#uploadMsg').className='bad';return}
+  if(!c.id||!/^[\w-]{1,60}$/.test(c.id)){$('#uploadMsg').textContent='Enter a Conversation ID (letters, numbers, dashes only)';$('#uploadMsg').className='bad';return}
+  if(!spk[0]||!spk[1]){$('#uploadMsg').textContent='Load both audio files first';$('#uploadMsg').className='bad';return}
+  updateUploadSteps(3);
+  $('#uploadDriveBtn').disabled=true;$('#uploadProg').style.display='';$('#uploadMsg').className='';
+  try{
+    const files=[[c.id+'_spk1.wav',new Uint8Array(await spk[0].file.arrayBuffer())],[c.id+'_spk2.wav',new Uint8Array(await spk[1].file.arrayBuffer())]];
+    const all=files.reduce((a,f)=>a+f[1].length,0);let done=0;
+    for(const [name,data] of files){
+      $('#uploadMsg').textContent='Uploading: '+name+' ...';
+      const{id}=await api({action:'startUpload',userId:currentUser.userId,language:c.language,conv:c.id,name,size:data.length});
+      let lastFileId='';
+      for(let o=0;o<data.length;o+=CHUNK){
+        const part=data.subarray(o,o+CHUNK);
+        const r=await api({action:'chunk',id,offset:o,data:await b64(part)});
+        if(r.fileId)lastFileId=r.fileId;done+=part.length;$('#uploadProg').value=done/all}
+      if(name.includes('spk1'))uploadedFileIds.spk1=lastFileId;
+      else uploadedFileIds.spk2=lastFileId}
+    currentConvId=c.id;
+    // Save conversation record
+    await api({action:'saveConversation',userId:currentUser.userId,
+      record:{conversation:c,speakers:meta.spk,durationSec:+total.toFixed(3),segments:[]},
+      spk1FileId:uploadedFileIds.spk1,spk2FileId:uploadedFileIds.spk2,status:'Uploaded'});
+    $('#uploadMsg').className='ok';$('#uploadMsg').textContent='✓ Upload complete! Opening annotation page...';
+    // Show annotate nav
+    $('#navAnnotate').style.display='';
+    setTimeout(()=>openAnnotation(c.id),1500);
+  }catch(e){$('#uploadMsg').className='bad';$('#uploadMsg').textContent='✗ '+e.message}
+  $('#uploadDriveBtn').disabled=false};
+
+/* ====== ANNOTATION WORKSPACE ====== */
+async function openAnnotation(convId){
+  currentConvId=convId;$('#navAnnotate').style.display='';navTo('annotate');
+  $('#annotateTitle').textContent='Annotate: '+convId;$('#annotateStatus').textContent='Loading...';
+  if(spk[0]&&spk[1]&&meta.conv.id===convId){
+    $('#annotateStatus').textContent='Audio loaded. Start annotating below.';$('#annotateStatus').className='ok';
+    setupAnnotateWorkspace();return}
+  try{
+    const r=await api({action:'getConversation',userId:currentUser.userId,convId});
+    meta.conv={...r.conversation,id:convId,language:r.conversation.language};
+    if(r.speakers&&r.speakers.length>=2){meta.spk=[r.speakers[0]||{},r.speakers[1]||{}]}
+    if(r.hasAnnotation){
+      const ann=await api({action:'getAnnotation',userId:currentUser.userId,convId});
+      if(ann.annotation){
+        if(ann.annotation.segments)segs=ann.annotation.segments.map(s=>({
+          start:s.start,checked:true,
+          spk:s.speakers?s.speakers.map(d=>({emo:d.emotion||'',text:d.text||'',norm:d.normalised||''})):[{emo:'',text:'',norm:''},{emo:'',text:'',norm:''}]
+        }));
+        if(ann.annotation.confirmations)meta.ok=ann.annotation.confirmations;
+      }
+    }
+    $('#annotateStatus').innerHTML='<div class="guide-banner"><b>Load your audio files to begin</b><p style="margin:4px 0">Download the WAV files from Google Drive (links were shared when uploaded), then load them here.</p></div><div class="form-grid" style="margin-top:8px"><div><label>Speaker 1 WAV</label><input type="file" id="af0" accept=".wav"></div><div><label>Speaker 2 WAV</label><input type="file" id="af1" accept=".wav"></div></div>';
+    const af0=$('#af0'),af1=$('#af1');
+    if(af0)af0.onchange=e=>{loadAudioForAnnotate(0,e.target.files[0])};
+    if(af1)af1.onchange=e=>{loadAudioForAnnotate(1,e.target.files[0])};
+  }catch(e){$('#annotateStatus').textContent='Error: '+e.message;$('#annotateStatus').className='bad'}}
+
+async function loadAudioForAnnotate(k,file){
+  if(!file)return;
+  try{const w=await readWav(file),err=formatErrors(w);
+    if(err.length){alert('File rejected: '+err.join(', '));return}
+    w.x=toFloat(w);w.lv=levels(w.x);spk[k]=w;
+    if(spk[0]&&spk[1]){
+      applyOffset(segs.length>0);
+      if(!segs.length)autoCut();
+      $('#annotateStatus').textContent='✓ Audio loaded. Start annotating.';$('#annotateStatus').className='ok';
+      setupAnnotateWorkspace()}}catch(e){alert(e.message)}}
+
+function setupAnnotateWorkspace(){
+  cur=0;buildConfirms();buildTagButtons();renderAnnotate();
+  const status=meta.conv.status||'';
+  if(status==='Approved'||status==='Submitted'){
+    $('#submitAnnotation').disabled=true;$('#saveAnnotation').disabled=status==='Approved';
+  }else{$('#submitAnnotation').disabled=false;$('#saveAnnotation').disabled=false}}
+
+/* ====== WAVEFORM & PLAYBACK ====== */
+function setSrc(v){if(!spk[0]||!spk[1])return;const t=au.currentTime,playing=!au.paused;
+  if(!urls[v]){const n=Math.round(total*rules.rate),out=new Int16Array(n);
+    for(const k of [0,1]){if(v!=='mix'&&+v!==k)continue;const x=spk[k].x,o=pad[k];for(let i=0;i<x.length;i++){const s=out[i+o]+x[i]*32767;out[i+o]=s>32767?32767:s<-32768?-32768:s}}
+    urls[v]=URL.createObjectURL(new Blob([wavHeader(n*2,rules.rate,16,1),out],{type:'audio/wav'}))}
+  au.src=urls[v];au.currentTime=t||0;au.playbackRate=+$('#rateSelect').value;if(playing)au.play()}
+$('#srcSelect').onchange=e=>setSrc(e.target.value);
+$('#rateSelect').onchange=e=>{au.playbackRate=+e.target.value};
+
+function drawWave(){const c=$('#wave');if(!c||!c.clientWidth||!total)return;
+  const W=c.width=c.clientWidth*2,H=c.height=280,g=c.getContext('2d');
+  g.scale(2,2);const w=W/2,h=H/2,n=quiet.length;
+  g.fillStyle='#0f172a';g.fillRect(0,0,w,h);
+  for(const k of [0,1]){g.fillStyle=k?'#fb923c':'#60a5fa';const mid=h/4+k*h/2;
+    for(let x=0;x<w;x++){let m=0;for(let i=Math.floor(x*n/w),e=Math.floor((x+1)*n/w);i<e;i++)if(peaks[k][i]>m)m=peaks[k][i];
+      g.fillRect(x,mid-m*h/4,1,Math.max(1,m*h/2))}}
+  segs.forEach((s,i)=>{if(!i)return;g.fillStyle=inSpeech(i)?'#fbbf24':'#34d399';g.fillRect(s.start/total*w-1,0,3,h)});
+  g.fillStyle='#fff';g.fillRect(au.currentTime/total*w,0,2,h)}
+
+let drag=-1;
+function waveAt(e){const r=$('#wave').getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*total}
+$('#wave').onpointerdown=e=>{if(!total)return;const t=waveAt(e),tol=total*10/$('#wave').clientWidth;
+  drag=segs.findIndex((s,i)=>i&&Math.abs(s.start-t)<tol);if(drag<0)au.currentTime=t;else $('#wave').setPointerCapture(e.pointerId);drawWave()};
+$('#wave').onpointermove=e=>{if(drag<1)return;segs[drag].start=Math.max(segs[drag-1].start+1,Math.min(end(drag)-1,waveAt(e)));segs[drag].checked=false;drawWave()};
+$('#wave').onpointerup=$('#wave').onpointercancel=()=>{if(drag>0){drag=-1;saveLocal();renderAnnotate()}};
+
+function tick(){if(stopAt!==null&&au.currentTime>=stopAt){au.pause();stopAt=null}
+  $('#timeDisplay').textContent=`${T(au.currentTime)} / ${T(total)}`;
+  if($('#pg-annotate').style.display!=='none')drawWave();if(!au.paused)requestAnimationFrame(tick)}
+au.onplay=tick;au.onseeked=au.onpause=()=>{if(au.paused)tick()};
+
+$('#playPause').onclick=()=>{stopAt=null;au.paused?au.play():au.pause()};
+$('#backBtn').onclick=()=>{au.currentTime=Math.max(0,au.currentTime-2)};
+
+/* ====== CUTS ====== */
+const blank=start=>({start,checked:false,spk:[{emo:'',text:'',norm:''},{emo:'',text:'',norm:''}]});
+function pauses(a,b){const out=[];let s=-1;for(let i=Math.floor(a/FR);i<=Math.floor(b/FR);i++){
+  if(i<Math.floor(b/FR)&&quiet[i]){if(s<0)s=i}else{if(s>=0&&i-s>=10)out.push([s,i]);s=-1}}return out}
+function autoCut(){segs=[blank(0)];let s=0;while(total-s>=rules.maxSeg){const max=rules.maxSeg-1;
+  let r=pauses(s+rules.targetMin,s+max);if(!r.length)r=pauses(s+5,s+rules.targetMin).slice(-1);
+  s=r.length?(([a,b])=>(a+b)/2*FR)(r.reduce((m,p)=>p[1]-p[0]>m[1]-m[0]?p:m)):s+max;segs.push(blank(s))}cur=0;saveLocal()}
+const end=i=>i+1<segs.length?segs[i+1].start:total,len=i=>end(i)-segs[i].start;
+const inSpeech=i=>{const f=Math.round(segs[i].start/FR);return!(quiet[f-2]&&quiet[f]&&quiet[f+2])};
+function addCut(t){if(!segs.length||segs.some(s=>Math.abs(s.start-t)<1)||t>total-1)return;segs.push(blank(t));segs.sort((a,b)=>a.start-b.start);saveLocal();renderAnnotate()}
+function removeCut(i){if(i<1)return;const a=segs[i-1],b=segs[i];for(const k of [0,1]){for(const f of ['text','norm'])a.spk[k][f]=[a.spk[k][f],b.spk[k][f]].filter(Boolean).join(' ');a.spk[k].emo||=b.spk[k].emo}
+  segs.splice(i,1);cur=Math.min(cur,segs.length-1);saveLocal();renderAnnotate()}
+$('#autoCutBtn').onclick=()=>{if(spk[0]&&spk[1]&&confirm('Auto Cut will rebuild all segments and clear text. Continue?')){autoCut();renderAnnotate()}};
+$('#cutHereBtn').onclick=()=>addCut(au.currentTime);
+$('#delCutBtn').onclick=()=>{let i=segs.length-1;while(i>0&&segs[i].start>au.currentTime)i--;removeCut(i)};
+
+function playSeg(){if(!segs.length)return;if(!au.paused){au.pause();return}const s=segs[cur].start,e=end(cur);
+  if(au.currentTime<s||au.currentTime>=e-.05)au.currentTime=s;stopAt=e;au.play()}
+$('#segPlayBtn').onclick=playSeg;
+$('#prevSeg').onclick=()=>goSeg(cur-1);$('#nextSeg').onclick=()=>goSeg(cur+1);
+function goSeg(i){if(i<0||i>=segs.length)return;cur=i;au.pause();au.currentTime=segs[i].start;renderAnnotate()}
+
+/* ====== ANNOTATION EDITORS ====== */
+function renderAnnotate(){drawWave();renderCutList();renderSegBar();renderEditors();renderChecks()}
+
+function renderSegBar(){
+  const bar=$('#segBar');bar.innerHTML='';
+  segs.forEach((s,i)=>{const b=el('button',{textContent:`${i+1} · ${len(i).toFixed(1)}s`,
+    className:(len(i)>=rules.maxSeg?'over':segErrors(i).length?'':'done')+(i===cur?' on':'')});
+    b.onclick=()=>goSeg(i);bar.append(b)});
+  $('#segInfo').textContent=segs.length?`Segment ${cur+1}/${segs.length}: ${T(segs[cur].start)} – ${T(end(cur))}`:''}
+
+function renderCutList(){
+  const box=$('#cutList');box.innerHTML='';
+  segs.forEach((s,i)=>{if(!i)return;
+    const row=el('div',{className:'cut-row'});
+    row.append(el('span',{className:'cut-label '+(len(i)>=rules.maxSeg?'bad':''),textContent:`Cut ${i}: ${T(s.start)} (${len(i).toFixed(1)}s)`}));
+    const pb=el('button',{className:'btn',textContent:'▶ Listen',style:'font-size:11px;padding:3px 6px'});pb.onclick=()=>{au.currentTime=Math.max(0,s.start-2);stopAt=s.start+2;au.play()};row.append(pb);
+    if(inSpeech(i)){const c=el('input',{type:'checkbox',checked:s.checked});c.onchange=()=>{s.checked=c.checked;saveLocal();renderAnnotate()};
+      row.append(el('label',{style:'display:flex;gap:4px;align-items:center;font-size:11px;color:var(--y)'},c,'I checked — no word is cut'))}
+    const x=el('button',{className:'btn',textContent:'✕',style:'font-size:11px;padding:3px 6px'});x.onclick=()=>removeCut(i);row.append(x);
+    box.append(row)})}
+
+function renderEditors(){
+  const box=$('#editors');box.innerHTML='';focusBox=null;if(!segs.length)return;
+  const s=segs[cur];
+  for(const k of [0,1]){const d=s.spk[k];
+    const a=Math.floor(s.start/FR),b=Math.floor(end(cur)/FR);let v=0;for(let i=a;i<b;i++)v+=voiced[k][i]||0;
+    const speaks=v*FR>.4;
+    const card=el('div',{className:'card'});
+    card.append(el('h3',{textContent:`Speaker ${k+1}`+(speaks?'':' (may not speak in this segment)')}));
+    // Emotion chips
+    const chips=el('div',{className:'chips',style:'margin-bottom:8px'});
+    EMO.forEach((m,n)=>{const c=el('button',{textContent:m,title:`Alt+${n+1}`,className:d.emo===m?'on':''});
+      c.onclick=()=>{d.emo=d.emo===m?'':m;[...chips.children].forEach(x=>x.className=x.textContent===d.emo?'on':'');saveLocal();renderSegBar()};chips.append(c)});
+    card.append(chips);
+    // Transcript
+    const fields=meta.conv.format===FORMATS[2]?[['text','Spoken: write exactly as spoken'],['norm','Written: normalised version']]:[['text',meta.conv.format===FORMATS[1]?'Written: normalised version':'Write exactly as spoken']];
+    for(const [f,ph] of fields){
+      const t=el('textarea',{className:'transcript',dir:'auto',placeholder:ph,value:d[f]||'',spellcheck:false});
+      t.dataset.k=k;t.oninput=()=>{d[f]=t.value;saveLocal();renderSegBar()};t.onfocus=()=>{focusBox=t};card.append(t)}
+    box.append(card)}}
+
+function insertTag(tag){const t=focusBox;if(!t){alert('Place your cursor in a text box first');return}
+  const a=t.selectionStart,pre=t.value.slice(0,a),ins=(pre&&!pre.endsWith(' ')?' ':'')+`[${tag}] `;
+  t.setRangeText(ins,a,t.selectionEnd,'end');t.dispatchEvent(new Event('input'));t.focus()}
+
+function buildTagButtons(){
+  const pb=$('#ptagBtns'),ab=$('#atagBtns');pb.innerHTML='';ab.innerHTML='';
+  PTAGS.forEach(t=>{const b=el('button',{textContent:`[${t}]`});b.onpointerdown=e=>e.preventDefault();b.onclick=()=>insertTag(t);pb.append(b)});
+  ATAGS.forEach(t=>{const b=el('button',{textContent:`[${t}]`});b.onpointerdown=e=>e.preventDefault();b.onclick=()=>insertTag(t);ab.append(b)})}
+
+/* ====== CONFIRMATIONS & CHECKS ====== */
+function buildConfirms(){
+  const box=$('#confirms');box.innerHTML='';
+  for(const [k,t] of Object.entries({
+    natural:'Conversation is natural — not read from a script',
+    codeswitch:'Code-switching is present (languages are mixed naturally)',
+    prosody:'Natural pitch and rhythm in speech',
+    nopii:'No personal info (names, phone numbers, addresses, health details)',
+    bleed:'No cross-channel bleed (other speaker not heard in this file)',
+    quality:'No clipping, dropouts, heavy noise, or echo'
+  })){
+    const inp=el('input',{type:'checkbox',checked:!!meta.ok[k]});
+    inp.onchange=()=>{meta.ok[k]=inp.checked;saveLocal();renderChecks()};
+    box.append(el('label',{style:'display:flex;gap:8px;align-items:center;margin:6px 0;font-size:13px'},inp,t))}}
+
+const strip=t=>t.replace(/\[[a-z_]+\]/g,'').trim();
+function segErrors(i){const e=[],s=segs[i];let any=false;
+  for(const k of [0,1]){const d=s.spk[k],has=d.text?.trim()||d.norm?.trim();if(has){any=true;
+    if(!d.emo)e.push(`Speaker ${k+1}: emotion not selected`);
+    if(meta.conv.format===FORMATS[2]&&!(d.text?.trim()&&d.norm?.trim()))e.push(`Speaker ${k+1}: need both spoken and written text`);
+    const bad=(d.text+d.norm).match(/\[[^\]]*\]/g)?.filter(x=>![...PTAGS,...ATAGS].includes(x.slice(1,-1)));
+    if(bad?.length)e.push(`Invalid tag ${bad[0]}`)}}
+  if(!any)e.push('Transcript is empty');return e}
+
+function problems(){const p=[],c=meta.conv;if(!spk[0]||!spk[1])return['Load both audio files first'];
+  for(const [k,n] of Object.entries({language:'Language',id:'Conversation ID',topic:'Topic'}))if(!c[k])p.push(n+' is required');
+  meta.spk.forEach((s,k)=>{for(const f of ['userId','age','gender','native','state','country'])if(!s[f])p.push(`Speaker ${k+1}: ${f} is required`)});
+  segs.forEach((s,i)=>{if(len(i)>=rules.maxSeg)p.push(`Segment ${i+1} is over ${rules.maxSeg} seconds`);
+    if(i&&inSpeech(i)&&!s.checked)p.push(`Cut ${i} is in speech — listen and tick the box`);
+    segErrors(i).forEach(e=>p.push(`Seg ${i+1}: ${e}`));
+    if(s.spk.some(d=>/\d{6,}/.test((d.text||'')+(d.norm||''))))p.push(`Seg ${i+1}: long number detected (possible PII)`)});
+  if(Object.values(meta.ok).filter(Boolean).length<6)p.push('Tick all boxes in Quality Checklist');return p}
+
+function renderChecks(){const p=problems();
+  $('#checks').innerHTML='';
+  if(p.length){p.slice(0,40).forEach(t=>$('#checks').append(el('div',{className:'bad',style:'font-size:13px;margin:2px 0',textContent:'✗ '+t})))}
+  else{$('#checks').append(el('div',{className:'ok',textContent:'✓ All checks passed. You can submit.'}))}
+  $('#submitAnnotation').disabled=!!p.length||!API_URL}
+
+/* ====== SAVE & SUBMIT ====== */
+function buildRecord(){const c=meta.conv;return{conversation:{...c,languageCode:LANGS[c.language]},speakers:meta.spk,
+  speaker2StartOffsetSec:(pad[1]-pad[0])/rules.rate,sampleRate:rules.rate,bitDepth:rules.bits,durationSec:+total.toFixed(3),confirmations:meta.ok,
+  segments:segs.map((s,i)=>({segment:i+1,start:+s.start.toFixed(3),end:+end(i).toFixed(3),
+    speakers:s.spk.map((d,k)=>({speaker:k+1,emotion:d.emo,text:(d.text||'').trim(),...((d.norm||'').trim()?{normalised:(d.norm||'').trim()}:{})})).filter(d=>d.text)}))}}
+
+function buildCsv(r){const q=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return`"${s.replace(/"/g,'""')}"`};
+  const rows=[['segment','start','end','speaker','emotion','text','normalised']];
+  r.segments.forEach(s=>s.speakers.forEach(d=>rows.push([s.segment,s.start,s.end,d.speaker,d.emotion,d.text,d.normalised])));
+  return'\ufeff'+rows.map(x=>x.map(q).join(',')).join('\n')}
+
+function saveLocal(){if(!currentConvId||!segs.length)return;
+  try{localStorage.setItem('aap:'+currentConvId,JSON.stringify({meta,segs,offset:$('#offset')?.value}))}catch(e){}}
+function restoreLocal(convId){try{const s=JSON.parse(localStorage.getItem('aap:'+convId));if(!s)return false;
+  meta=s.meta;segs=s.segs;return true}catch(e){return false}}
+
+$('#saveAnnotation').onclick=async()=>{
+  if(!currentConvId){alert('No conversation is open');return}
+  $('#saveAnnotation').disabled=true;$('#annotateStatus').textContent='Saving...';$('#annotateStatus').className='';
+  try{const r=buildRecord(),csv=buildCsv(r);
+    await api({action:'saveConversation',userId:currentUser.userId,
+      record:r,annotationJson:JSON.stringify(r,null,2),transcriptCsv:csv,status:'In Progress'});
+    $('#annotateStatus').textContent='✓ Draft saved!';$('#annotateStatus').className='ok';
+  }catch(e){$('#annotateStatus').textContent='Save failed: '+e.message;$('#annotateStatus').className='bad'}
+  $('#saveAnnotation').disabled=false};
+
+$('#submitAnnotation').onclick=async()=>{
+  if(problems().length){alert('Fix all issues first');return}
+  if(!confirm('Submit for review? You will not be able to edit until the reviewer sends it back.'))return;
+  $('#submitAnnotation').disabled=true;$('#annotateStatus').textContent='Submitting...';
+  try{const r=buildRecord(),csv=buildCsv(r);
+    await api({action:'saveConversation',userId:currentUser.userId,
+      record:r,annotationJson:JSON.stringify(r,null,2),transcriptCsv:csv,status:'Submitted'});
+    await api({action:'submitForReview',userId:currentUser.userId,convId:currentConvId});
+    $('#annotateStatus').textContent='✓ Submitted! A reviewer will check it.';$('#annotateStatus').className='ok';
+  }catch(e){$('#annotateStatus').textContent='Submit failed: '+e.message;$('#annotateStatus').className='bad'}};
+
+/* ====== REVIEW ====== */
+async function openReview(convId){
+  navTo('review');$('#reviewTitle').textContent='Review: '+convId;
+  const box=$('#reviewContent');box.innerHTML='<div class="empty">Loading...</div>';
+  try{
+    const r=await api({action:'getConversation',userId:currentUser.userId,convId});
+    const c=r.conversation;let ann=null;
+    if(r.hasAnnotation){const a=await api({action:'getAnnotation',userId:currentUser.userId,convId});ann=a.annotation}
+    box.innerHTML='';
+    // Conversation info
+    const info=el('div',{className:'card'});
+    info.innerHTML=`<h2>Conversation Details</h2>
+      <div class="table-wrap"><table><tr><td><b>Language</b></td><td>${esc(c.language)}</td><td><b>Topic</b></td><td>${esc(c.topic)}</td></tr>
+      <tr><td><b>Annotator</b></td><td>${esc(c.annotatorId)}</td><td><b>Duration</b></td><td>${c.duration?T(c.duration):'-'}</td></tr>
+      <tr><td><b>Segments</b></td><td>${c.segCount||'-'}</td><td><b>Status</b></td><td><span class="badge ${STATUS_CLASSES[c.status]||''}">${esc(c.status)}</span></td></tr></table></div>`;
+    box.append(info);
+    // Audio download links
+    if(r.audioUrls){const au=el('div',{className:'card'});au.innerHTML=`<h2>Audio Files</h2><p style="font-size:13px;color:var(--t2)">Download and listen to verify:</p>`;
+      if(r.audioUrls.spk1)au.append(el('a',{href:r.audioUrls.spk1,target:'_blank',className:'btn',style:'margin:4px',textContent:'Download Speaker 1'}));
+      if(r.audioUrls.spk2)au.append(el('a',{href:r.audioUrls.spk2,target:'_blank',className:'btn',style:'margin:4px',textContent:'Download Speaker 2'}));
+      au.append(el('div',{style:'margin-top:12px',innerHTML:'<p style="font-size:12px;color:var(--t3)">Or load files here to play in browser:</p><div class="form-grid"><div><label>Speaker 1</label><input type="file" id="rf0" accept=".wav"></div><div><label>Speaker 2</label><input type="file" id="rf1" accept=".wav"></div></div>'}));
+      box.append(au);
+      setTimeout(()=>{
+        const rf0=$('#rf0'),rf1=$('#rf1');
+        if(rf0)rf0.onchange=e=>loadAudioForAnnotate(0,e.target.files[0]);
+        if(rf1)rf1.onchange=e=>loadAudioForAnnotate(1,e.target.files[0]);
+      },100);
+    }
+    // Annotation data
+    if(ann&&ann.segments){
+      const segCard=el('div',{className:'card'});segCard.append(el('h2',{textContent:`Segments (${ann.segments.length})`}));
+      ann.segments.forEach(seg=>{
+        const row=el('div',{style:'border:1px solid var(--border);border-radius:8px;padding:12px;margin:8px 0'});
+        row.append(el('div',{style:'font-size:12px;color:var(--t3)',textContent:`Segment ${seg.segment}: ${T(seg.start)} – ${T(seg.end)} (${(seg.end-seg.start).toFixed(1)}s)`}));
+        (seg.speakers||[]).forEach(sp=>{
+          const spDiv=el('div',{style:'margin:6px 0;padding:8px;background:#f8fafc;border-radius:6px'});
+          spDiv.append(el('div',{style:'font-size:12px;font-weight:600',textContent:`Speaker ${sp.speaker} — ${sp.emotion||'no emotion'}`}));
+          spDiv.append(el('div',{style:'font-size:14px;margin-top:4px;direction:auto',textContent:sp.text||'(empty)'}));
+          if(sp.normalised)spDiv.append(el('div',{style:'font-size:13px;color:var(--t2);margin-top:2px',textContent:'Normalised: '+sp.normalised}));
+          row.append(spDiv)});
+        segCard.append(row)});
+      box.append(segCard)}
+    // Review actions
+    if(['Submitted','Under Review'].includes(c.status)&&(currentUser.role==='reviewer'||currentUser.role==='admin')){
+      const rbox=el('div',{className:'review-box'});
+      rbox.append(el('h3',{textContent:'Your Review'}));
+      const ta=el('textarea',{placeholder:'Write your comments here (required for rework)'});rbox.append(ta);
+      const btns=el('div',{style:'display:flex;gap:8px;margin-top:8px;flex-wrap:wrap'});
+      const appBtn=el('button',{className:'btn btn-g',textContent:'✓ Approve'});
+      const rejBtn=el('button',{className:'btn btn-r',textContent:'✗ Send Back for Rework'});
+      appBtn.onclick=async()=>{if(!confirm('Approve this annotation?'))return;
+        try{await api({action:'reviewAction',userId:currentUser.userId,convId,reviewAction:'approve',comments:ta.value});
+          alert('Approved!');loadConversations();navTo('conversations')}catch(e){alert(e.message)}};
+      rejBtn.onclick=async()=>{if(!ta.value.trim()){alert('Please write what needs to be fixed');return}
+        if(!confirm('Send back for rework?'))return;
+        try{await api({action:'reviewAction',userId:currentUser.userId,convId,reviewAction:'rework',comments:ta.value});
+          alert('Sent back for rework.');loadConversations();navTo('conversations')}catch(e){alert(e.message)}};
+      btns.append(appBtn,rejBtn);rbox.append(btns);box.append(rbox)}
+  }catch(e){box.innerHTML=`<div class="bad">${esc(e.message)}</div>`}}
+
+/* ====== USERS PAGE ====== */
+async function loadUsers(){
+  try{const r=await api({action:'dashboard',userId:currentUser.userId});
+    if(!r.users){$('#userTable tbody').innerHTML='<tr><td colspan=5>Admin access required</td></tr>';return}
+    const tb=$('#userTable tbody');tb.innerHTML='';
+    r.users.forEach(u=>{const tr=el('tr');tr.innerHTML=`<td>${esc(u.userId)}</td><td>${esc(u.name)}</td><td><span class="badge">${esc(u.role)}</span></td><td>${esc(u.languages)}</td><td>${esc(u.status)}</td>`;tb.append(tr)})}
+  catch(e){}}
+$('#addUserBtn').onclick=()=>{$('#addUserForm').style.display=$('#addUserForm').style.display==='none'?'':'none'};
+$('#addUserSubmit').onclick=async()=>{
+  try{await api({action:'addUser',admin:$('#addUserAdmin').value,userId:$('#newUserId').value,name:$('#newUserName').value,role:$('#newUserRole').value,languages:$('#newUserLangs').value});
+    $('#addUserMsg').textContent='User added!';$('#addUserMsg').className='ok';loadUsers()}
+  catch(e){$('#addUserMsg').textContent=e.message;$('#addUserMsg').className='bad'}};
+
+/* ====== RULES PAGE ====== */
+function initRules(){
+  const box=$('#ruleForm');box.innerHTML='';
+  for(const [k,n] of Object.entries(RULE_NAMES)){
+    const wrap=el('div');wrap.append(el('label',{textContent:n}));
+    const inp=el('input',{type:'number',value:rules[k]});inp.dataset.r=k;wrap.append(inp);box.append(wrap)}}
+$('#saveRulesBtn').onclick=async()=>{
+  const next={};$$('[data-r]').forEach(i=>next[i.dataset.r]=+i.value);
+  try{const r=await api({action:'setRules',admin:$('#ruleAdmin').value,rules:next});
+    rules=r.rules;$('#ruleMsg').textContent='✓ Rules saved!';$('#ruleMsg').className='ok'}
+  catch(e){$('#ruleMsg').textContent=e.message;$('#ruleMsg').className='bad'}};
+
+/* ====== SEGMENT WAV EXPORT ====== */
+function segmentWav(k,s,e){const w=spk[k],B=w.channels*w.bits/8,a=Math.round(s*w.rate),b=Math.round(e*w.rate),out=new Uint8Array((b-a)*B);
+  const from=Math.max(a,pad[k]),to=Math.min(b,pad[k]+w.n);if(to>from)out.set(w.bytes.subarray((from-pad[k])*B,(to-pad[k])*B),(from-a)*B);
+  const h=wavHeader(out.length,w.rate,w.bits,w.channels),f=new Uint8Array(44+out.length);f.set(h);f.set(out,44);return f}
+
+/* ====== KEYBOARD SHORTCUTS ====== */
+document.onkeydown=e=>{
+  if($('#pg-annotate').style.display==='none')return;
+  const typing=/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if(e.ctrlKey&&e.code==='Space'){e.preventDefault();playSeg()}
+  else if(e.ctrlKey&&e.key==='ArrowLeft'){e.preventDefault();au.currentTime-=2}
+  else if(e.altKey&&/^Digit[1-8]$/.test(e.code)&&focusBox){e.preventDefault();const k=+focusBox.dataset.k;$$('.chips')[k]?.children[+e.code.slice(5)-1]?.click()}
+  else if(!typing&&e.key.toLowerCase()==='c')addCut(au.currentTime)};
+
+onresize=()=>{if($('#pg-annotate').style.display!=='none')drawWave()};
+
+/* ====== EXPORT DATA ====== */
+function initExport(){
+  const sel=$('#exportLang');
+  if(sel.options.length<=1){
+    sel.innerHTML='<option value="">All Languages</option>';
+    Object.keys(LANGS).forEach(l=>sel.append(el('option',{value:l,textContent:l})));
+  }
+}
+
+$('#exportExcelBtn').onclick=async()=>{
+  const code=$('#exportAdmin').value.trim();
+  if(!code){$('#exportMsg').textContent='Enter admin code';$('#exportMsg').className='bad';return}
+  $('#exportExcelBtn').disabled=true;$('#exportMsg').textContent='Loading data...';$('#exportMsg').className='';
+  try{
+    const r=await api({action:'exportData',admin:code,language:$('#exportLang').value,statusFilter:$('#exportStatus').value});
+    if(!r.rows||!r.rows.length){$('#exportMsg').textContent='No data found for the selected filters.';$('#exportMsg').className='warn';$('#exportExcelBtn').disabled=false;return}
+    // Build CSV
+    const headers=['Conv ID','Language','Dialect','Topic','Status','Annotator','Reviewer','Upload Date','Duration (sec)','Segments',
+      'Segment #','Seg Start','Seg End','Speaker','Emotion','Transcript','Normalised',
+      'Spk User ID','Spk Age','Spk Gender','Spk Native Lang','Spk State','Spk Country',
+      'Audio Spk1 Link','Audio Spk2 Link','Annotation File','Transcript File'];
+    const keys=['convId','language','dialect','topic','status','annotatorId','reviewerId','uploadDate','duration','segCount',
+      'segment','segStart','segEnd','speaker','emotion','transcript','normalised',
+      'spkUserId','spkAge','spkGender','spkNativeLang','spkState','spkCountry',
+      'audioSpk1','audioSpk2','annotationFile','transcriptFile'];
+    const q=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return'"'+s.replace(/"/g,'""')+'"'};
+    const csv='\ufeff'+[headers.map(q).join(','),...r.rows.map(row=>keys.map(k=>q(row[k])).join(','))].join('\n');
+    // Download
+    const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    const lang=$('#exportLang').value||'all';
+    const status=$('#exportStatus').value||'all';
+    a.href=url;a.download=`annotation_export_${lang}_${status}_${new Date().toISOString().slice(0,10)}.csv`;
+    document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url);
+    $('#exportMsg').textContent=`✓ Downloaded! ${r.totalConversations} conversations, ${r.totalRows} rows exported.`;
+    $('#exportMsg').className='ok';
+  }catch(e){$('#exportMsg').textContent='Error: '+e.message;$('#exportMsg').className='bad'}
+  $('#exportExcelBtn').disabled=false};
+
+$('#loadFoldersBtn').onclick=async()=>{
+  const code=$('#folderAdmin').value.trim();
+  if(!code){$('#driveFoldersList').innerHTML='<div class="bad">Enter admin code</div>';return}
+  $('#loadFoldersBtn').disabled=true;$('#driveFoldersList').innerHTML='<div>Loading...</div>';
+  try{
+    const r=await api({action:'getDriveFolders',admin:code});
+    const box=$('#driveFoldersList');box.innerHTML='';
+    if(!r.folders||!r.folders.length){box.innerHTML='<div class="empty">No language folders found yet. Upload some conversations first.</div>';$('#loadFoldersBtn').disabled=false;return}
+    r.folders.sort((a,b)=>a.name.localeCompare(b.name)).forEach(f=>{
+      const row=el('div',{style:'display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;background:var(--card)'});
+      row.innerHTML=`<div><b>${esc(f.name)}</b> <span style="color:var(--t3);font-size:12px">(${f.conversations} conversations)</span></div>`;
+      const btns=el('div',{style:'display:flex;gap:6px'});
+      const openBtn=el('a',{href:f.url,target:'_blank',className:'btn',textContent:'Open Folder',style:'font-size:12px;padding:5px 10px;text-decoration:none'});
+      const copyBtn=el('button',{className:'btn',textContent:'Copy Link',style:'font-size:12px;padding:5px 10px'});
+      copyBtn.onclick=()=>{navigator.clipboard.writeText(f.url).then(()=>{copyBtn.textContent='✓ Copied!';setTimeout(()=>{copyBtn.textContent='Copy Link'},2000)}).catch(()=>{prompt('Copy this link:',f.url)})};
+      btns.append(openBtn,copyBtn);row.append(btns);box.append(row)});
+    $('#driveRootLink').innerHTML=`<b>Root folder:</b> <a href="${r.rootUrl}" target="_blank" style="color:var(--p)">Open in Google Drive</a> — Download entire folder: open in Drive → select all → right-click → Download (auto ZIP)`;
+  }catch(e){$('#driveFoldersList').innerHTML='<div class="bad">'+esc(e.message)+'</div>'}
+  $('#loadFoldersBtn').disabled=false};
+
+/* ====== INIT ====== */
+if(API_URL){fetch(API_URL).then(r=>r.json()).then(j=>{if(j.rules)rules=j.rules}).catch(()=>{})}
