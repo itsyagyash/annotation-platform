@@ -80,7 +80,7 @@ window.switchLoginTab=function(t){
 // Annotator login
 $('#loginBtn').onclick=async()=>{
   const uid=$('#loginId').value.trim();
-  if(!uid){$('#loginErr').textContent='Please enter your User ID';return}
+  if(!uid){$('#loginErr').textContent='Please enter your centre email';return}
   if(!selectedLoginLang){$('#langError').style.display='block';return}
 
   if(!API_URL){$('#loginErr').textContent='Server not set up. Ask admin to follow SETUP.md.';return}
@@ -100,7 +100,7 @@ $('#loginId').onkeydown=e=>{if(e.key==='Enter')$('#loginBtn').click()};
 $('#adminLoginBtn').onclick=async()=>{
   const uid=$('#adminLoginId').value.trim();
   const code=$('#adminLoginCode').value.trim();
-  if(!uid){$('#adminLoginErr').textContent='Please enter admin User ID';return}
+  if(!uid){$('#adminLoginErr').textContent='Please enter admin email';return}
   if(!code){$('#adminLoginErr').textContent='Please enter admin code';return}
 
   if(!API_URL){$('#adminLoginErr').textContent='Server not set up. Ask admin to follow SETUP.md.';return}

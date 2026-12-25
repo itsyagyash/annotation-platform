@@ -139,8 +139,8 @@ function getUser_(userId) {
 
 function login_(b) {
   const uid = String(b.userId || '').trim();
-  if (!uid || uid.length < 2 || uid.length > 40) return { ok: false, error: 'User ID must be 2-40 characters' };
-  if (!/^[\w.\-]+$/.test(uid)) return { ok: false, error: 'User ID: only letters, numbers, . and - allowed' };
+  if (!uid || uid.length < 2 || uid.length > 60) return { ok: false, error: 'Email must be 2-60 characters' };
+  if (!/^[\w.\-@]+$/.test(uid)) return { ok: false, error: 'Email: only letters, numbers, . - and @ allowed' };
 
   const lang = String(b.language || '').trim();
   const sh = sheet_('Users');
