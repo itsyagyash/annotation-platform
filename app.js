@@ -97,6 +97,7 @@ $('#loginBtn').onclick=async()=>{
     userLanguage=selectedLoginLang;
     localStorage.setItem('aap_userId',uid);
     localStorage.setItem('aap_userLang',userLanguage);
+    localStorage.removeItem('aap_adminCode');
     showApp();
   }catch(e){$('#loginErr').textContent=e.message}
   $('#loginBtn').disabled=false;$('#loginBtn').innerHTML='Login'};
@@ -117,17 +118,23 @@ $('#adminLoginBtn').onclick=async()=>{
     userLanguage=''; // Admin sees all languages
     localStorage.setItem('aap_userId',uid);
     localStorage.setItem('aap_userLang','');
+    localStorage.setItem('aap_adminCode',code);
     showApp();
   }catch(e){$('#adminLoginErr').textContent=e.message}
   $('#adminLoginBtn').disabled=false;$('#adminLoginBtn').innerHTML='Login as Admin'};
 $('#adminLoginCode').onkeydown=e=>{if(e.key==='Enter')$('#adminLoginBtn').click()};
 
 // Logout
-$('#logoutBtn').onclick=()=>{currentUser=null;userLanguage='';selectedLoginLang='';localStorage.removeItem('aap_userId');localStorage.removeItem('aap_userLang');$('#app').style.display='none';$('#loginPage').style.display='flex';$('#langSelectText').textContent='Choose your language...';$('#langSelectBtn').classList.remove('has-val')};
+$('#logoutBtn').onclick=()=>{currentUser=null;userLanguage='';selectedLoginLang='';localStorage.removeItem('aap_userId');localStorage.removeItem('aap_userLang');localStorage.removeItem('aap_adminCode');$('#app').style.display='none';$('#loginPage').style.display='flex';$('#langSelectText').textContent='Choose your language...';$('#langSelectBtn').classList.remove('has-val')};
 
 // Auto-login
 (async()=>{const uid=localStorage.getItem('aap_userId');if(uid&&API_URL){
-  try{const r=await api({action:'login',userId:uid});currentUser=r.user;rules=r.rules||rules;
+  try{
+    const savedAdmin=localStorage.getItem('aap_adminCode')||'';
+    const body={action:'login',userId:uid};
+    if(savedAdmin)body.adminCode=savedAdmin;
+    else body.language=localStorage.getItem('aap_userLang')||'';
+    const r=await api(body);currentUser=r.user;rules=r.rules||rules;
     userLanguage=localStorage.getItem('aap_userLang')||'';showApp()}
   catch(e){}}})();
 
