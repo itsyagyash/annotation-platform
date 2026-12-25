@@ -309,18 +309,18 @@ function buildConvForm(){
     const wrap=el('div');wrap.append(el('label',{textContent:'Language'}));
     wrap.append(el('input',{value:userLanguage,disabled:true}));box.append(wrap);
   }
-  formField(box,c,'dialect','Dialect / Region');
-  formField(box,c,'id','Conversation ID * (e.g. HI-CONV-001)');
-  formField(box,c,'topic','Topic * (type your own topic)');
+  formField(box,c,'dialect','Dialect / Region (optional)');
+  formField(box,c,'id','Conversation ID * (jaise HI-CONV-001)');
+  formField(box,c,'topic','Topic * (conversation ka subject likho)');
   formField(box,c,'date','Recording Date',null,'date');
   c.format=FORMATS[2]; // Always Paired (both spoken + normalised) as per client SOP
 }
 function buildSpkForms(){
   for(const k of [0,1]){const box=$('#spkForm'+k);box.innerHTML='';const s=meta.spk[k];
-    formField(box,s,'userId','User ID * (not real name)');
-    formField(box,s,'age','Age or age range *');
+    formField(box,s,'userId','Speaker ID * (real naam mat likho)');
+    formField(box,s,'age','Age / Umar *');
     formField(box,s,'gender','Gender *',['Male','Female','Other']);
-    formField(box,s,'native','Native language *',Object.keys(LANGS));
+    formField(box,s,'native','Mother Tongue *',Object.keys(LANGS));
     formField(box,s,'state','State *');
     formField(box,s,'country','Country *')}}
 function formField(box,obj,key,label,opts,type){
@@ -543,7 +543,7 @@ function renderEditors(){
       c.onclick=()=>{d.emo=d.emo===m?'':m;[...chips.children].forEach(x=>x.className=x.textContent===d.emo?'on':'');saveLocal();renderSegBar()};chips.append(c)});
     card.append(chips);
     // Transcript
-    const fields=meta.conv.format===FORMATS[2]?[['text','Spoken: write exactly as spoken'],['norm','Written: normalised version']]:[['text',meta.conv.format===FORMATS[1]?'Written: normalised version':'Write exactly as spoken']];
+    const fields=[['text','Jaise bola waisa likho (fillers, [laugh], [pause] sab include karo)'],['norm','Saaf written form mai likho (numbers, spelling sab correct)']];
     for(const [f,ph] of fields){
       const t=el('textarea',{className:'transcript',dir:'auto',placeholder:ph,value:d[f]||'',spellcheck:false});
       t.dataset.k=k;t.oninput=()=>{d[f]=t.value;saveLocal();renderSegBar()};t.onfocus=()=>{focusBox=t};card.append(t)}
