@@ -549,10 +549,8 @@ function renderEditors(){
       c.onclick=()=>{d.emo=d.emo===m?'':m;[...chips.children].forEach(x=>x.className=x.textContent===d.emo?'on':'');saveLocal();renderSegBar()};chips.append(c)});
     card.append(chips);
     // Transcript
-    const fields=[['text','Write exactly as spoken (include fillers, [laugh], [pause] etc.)'],['norm','Write in clean written form (correct spelling, numbers in words)']];
-    for(const [f,ph] of fields){
-      const t=el('textarea',{className:'transcript',dir:'auto',placeholder:ph,value:d[f]||'',spellcheck:false});
-      t.dataset.k=k;t.oninput=()=>{d[f]=t.value;saveLocal();renderSegBar()};t.onfocus=()=>{focusBox=t};card.append(t)}
+    const t=el('textarea',{className:'transcript',dir:'auto',placeholder:'Write exactly as spoken (include fillers, [laugh], [pause] etc.)',value:d.text||'',spellcheck:false});
+    t.dataset.k=k;t.oninput=()=>{d.text=t.value;saveLocal();renderSegBar()};t.onfocus=()=>{focusBox=t};card.append(t)
     box.append(card)}}
 
 function insertTag(tag){const t=focusBox;if(!t){alert('Place your cursor in a text box first');return}
@@ -581,10 +579,9 @@ function buildConfirms(){
 
 const strip=t=>t.replace(/\[[a-z_]+\]/g,'').trim();
 function segErrors(i){const e=[],s=segs[i];let any=false;
-  for(const k of [0,1]){const d=s.spk[k],has=d.text?.trim()||d.norm?.trim();if(has){any=true;
+  for(const k of [0,1]){const d=s.spk[k],has=d.text?.trim();if(has){any=true;
     if(!d.emo)e.push(`Speaker ${k+1}: emotion not selected`);
-    if(meta.conv.format===FORMATS[2]&&!(d.text?.trim()&&d.norm?.trim()))e.push(`Speaker ${k+1}: need both spoken and written text`);
-    const bad=(d.text+d.norm).match(/\[[^\]]*\]/g)?.filter(x=>![...PTAGS,...ATAGS].includes(x.slice(1,-1)));
+    const bad=(d.text||'').match(/\[[^\]]*\]/g)?.filter(x=>![...PTAGS,...ATAGS].includes(x.slice(1,-1)));
     if(bad?.length)e.push(`Invalid tag ${bad[0]}`)}}
   if(!any)e.push('Transcript is empty');return e}
 
@@ -594,7 +591,7 @@ function problems(){const p=[],c=meta.conv;if(!spk[0]||!spk[1])return['Load both
   segs.forEach((s,i)=>{if(len(i)>=rules.maxSeg)p.push(`Segment ${i+1} is over ${rules.maxSeg} seconds`);
     if(i&&inSpeech(i)&&!s.checked)p.push(`Cut ${i} is in speech — listen and tick the box`);
     segErrors(i).forEach(e=>p.push(`Seg ${i+1}: ${e}`));
-    if(s.spk.some(d=>/\d{6,}/.test((d.text||'')+(d.norm||''))))p.push(`Seg ${i+1}: long number detected (possible PII)`)});
+    if(s.spk.some(d=>/\d{6,}/.test(d.text||'')))p.push(`Seg ${i+1}: long number detected (possible PII)`)});
   if(Object.values(meta.ok).filter(Boolean).length<6)p.push('Tick all boxes in Quality Checklist');return p}
 
 function renderChecks(){const p=problems();
