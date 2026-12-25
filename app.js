@@ -230,6 +230,11 @@ async function loadConversations(){
       if(c.status==='Approved'){
         const btn=el('button',{className:'btn',textContent:'View'});
         btn.onclick=()=>openAnnotation(c.convId);td.append(btn)}
+      // View Data button — always show if segments exist
+      if(c.segCount>0){
+        const vbtn=el('button',{className:'btn',textContent:'View Data'});
+        vbtn.style.cssText='background:#6366f1;color:#fff;margin-left:6px';
+        vbtn.onclick=()=>openDataViewer(c.convId,c.language,c.status);td.append(vbtn)}
       if(currentUser.role==='admin'||c.annotatorId===currentUser.userId){
         const dbtn=el('button',{className:'btn btn-danger',textContent:'Delete'});
         dbtn.style.cssText='background:#e74c3c;margin-left:6px';
@@ -240,6 +245,103 @@ async function loadConversations(){
   }catch(e){$('#convEmpty').textContent=e.message;$('#convEmpty').style.display=''}}
 $('#refreshConvs').onclick=loadConversations;
 $('#filterLang').onchange=$('#filterStatus').onchange=loadConversations;
+
+/* ====== LIVE DATA VIEWER ====== */
+let _viewerData=null;
+async function openDataViewer(convId,language,status){
+  const viewer=$('#dataViewer');viewer.style.display='';
+  $('#dataViewerTitle').textContent='Stored Data: '+convId;
+  $('#dataViewerSummary').innerHTML='<span style="color:var(--t3)">Loading data from server...</span>';
+  $('#dataViewerTable').innerHTML='';
+  viewer.scrollIntoView({behavior:'smooth'});
+
+  try{
+    const r=await api({action:'getAnnotation',userId:currentUser.userId,convId});
+    const c=await api({action:'getConversation',userId:currentUser.userId,convId});
+    const ann=r.annotation;
+    const conv=c.conversation;
+    const speakers=c.speakers||[];
+
+    if(!ann||!ann.segments||!ann.segments.length){
+      $('#dataViewerSummary').innerHTML='<div style="padding:20px;text-align:center;color:var(--t3)"><b>No annotation data saved yet.</b><br>Open this conversation, annotate the segments, and click "Save Draft" to see data here.</div>';
+      _viewerData=null;return}
+
+    // Summary bar
+    let totalSegs=ann.segments.length,totalSpk=0,filledEmo=0,filledText=0,emptyText=0,emptyEmo=0;
+    ann.segments.forEach(seg=>(seg.speakers||[]).forEach(sp=>{
+      totalSpk++;
+      if(sp.emotion)filledEmo++;else emptyEmo++;
+      if(sp.text&&sp.text.trim())filledText++;else emptyText++}));
+
+    const pctEmo=totalSpk?Math.round(filledEmo/totalSpk*100):0;
+    const pctText=totalSpk?Math.round(filledText/totalSpk*100):0;
+    const allDone=emptyEmo===0&&emptyText===0;
+
+    let summaryHtml=`<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center">`;
+    summaryHtml+=`<span><b>Language:</b> ${esc(language)}</span>`;
+    summaryHtml+=`<span><b>Status:</b> <span class="badge ${STATUS_CLASSES[status]||''}">${esc(status)}</span></span>`;
+    summaryHtml+=`<span><b>Segments:</b> ${totalSegs}</span>`;
+    summaryHtml+=`<span><b>Duration:</b> ${conv.duration?T(conv.duration):'-'}</span>`;
+    summaryHtml+=`</div>`;
+
+    // Progress bars
+    summaryHtml+=`<div style="display:flex;gap:20px;margin-top:10px;flex-wrap:wrap">`;
+    summaryHtml+=`<div style="flex:1;min-width:200px"><div style="font-size:12px;margin-bottom:4px"><b>Emotions:</b> ${filledEmo}/${totalSpk} (${pctEmo}%)</div><div style="background:#e5e7eb;border-radius:4px;height:8px;overflow:hidden"><div style="background:${pctEmo===100?'#22c55e':'#f59e0b'};height:100%;width:${pctEmo}%;transition:width .3s"></div></div></div>`;
+    summaryHtml+=`<div style="flex:1;min-width:200px"><div style="font-size:12px;margin-bottom:4px"><b>Transcripts:</b> ${filledText}/${totalSpk} (${pctText}%)</div><div style="background:#e5e7eb;border-radius:4px;height:8px;overflow:hidden"><div style="background:${pctText===100?'#22c55e':'#f59e0b'};height:100%;width:${pctText}%;transition:width .3s"></div></div></div>`;
+    summaryHtml+=`</div>`;
+
+    if(allDone)summaryHtml+=`<div style="margin-top:8px;padding:8px 12px;background:#dcfce7;border:1px solid #bbf7d0;border-radius:8px;font-size:13px;color:#166534"><b>All segments annotated!</b> This data is ready for the client.</div>`;
+    else summaryHtml+=`<div style="margin-top:8px;padding:8px 12px;background:#fef9c3;border:1px solid #fde68a;border-radius:8px;font-size:13px;color:#854d0e"><b>${emptyEmo+emptyText} fields missing.</b> Fill all emotions and transcripts before submitting.</div>`;
+
+    $('#dataViewerSummary').innerHTML=summaryHtml;
+
+    // Build data table
+    let html='<table style="width:100%;font-size:12px;border-collapse:collapse">';
+    html+='<thead><tr style="background:var(--bg)">';
+    ['#','Start','End','Dur','Speaker','Emotion','Transcript'].forEach(h=>{
+      html+=`<th style="padding:8px;text-align:left;border:1px solid var(--border);white-space:nowrap;position:sticky;top:0;background:var(--bg)">${h}</th>`});
+    html+='</tr></thead><tbody>';
+
+    const csvRows=[['Segment','Start (sec)','End (sec)','Duration (sec)','Speaker','Emotion','Transcript']];
+    ann.segments.forEach(seg=>{
+      (seg.speakers||[]).forEach(sp=>{
+        const dur=(seg.end-seg.start).toFixed(1);
+        const hasEmo=!!sp.emotion;
+        const hasText=!!(sp.text&&sp.text.trim());
+        const emoCell=hasEmo?`<span style="background:#dbeafe;padding:2px 8px;border-radius:4px;font-size:11px">${esc(sp.emotion)}</span>`:`<span style="background:#fee2e2;color:#dc2626;padding:2px 8px;border-radius:4px;font-size:11px">empty</span>`;
+        const textCell=hasText?`<span style="direction:auto">${esc(sp.text)}</span>`:`<span style="color:#dc2626;font-style:italic">empty</span>`;
+        const rowBg=(!hasEmo||!hasText)?'background:#fef2f2':'';
+        html+=`<tr style="${rowBg}">`;
+        html+=`<td style="padding:6px 8px;border:1px solid var(--border);font-weight:600">${seg.segment}</td>`;
+        html+=`<td style="padding:6px 8px;border:1px solid var(--border)">${T(seg.start)}</td>`;
+        html+=`<td style="padding:6px 8px;border:1px solid var(--border)">${T(seg.end)}</td>`;
+        html+=`<td style="padding:6px 8px;border:1px solid var(--border)">${dur}s</td>`;
+        html+=`<td style="padding:6px 8px;border:1px solid var(--border)">Speaker ${sp.speaker}</td>`;
+        html+=`<td style="padding:6px 8px;border:1px solid var(--border)">${emoCell}</td>`;
+        html+=`<td style="padding:6px 8px;border:1px solid var(--border);max-width:350px;word-break:break-word">${textCell}</td>`;
+        html+=`</tr>`;
+        csvRows.push([seg.segment,seg.start,seg.end,dur,'Speaker '+sp.speaker,sp.emotion||'',sp.text||''])})});
+    html+='</tbody></table>';
+    $('#dataViewerTable').innerHTML=html;
+
+    // Store for download
+    _viewerData={convId,csvRows};
+  }catch(e){
+    $('#dataViewerSummary').innerHTML=`<div style="color:#dc2626">Error loading data: ${esc(e.message)}</div>`;
+    _viewerData=null}
+}
+
+$('#dataViewerDownload').onclick=()=>{
+  if(!_viewerData)return;
+  const q=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return'"'+s.replace(/"/g,'""')+'"'};
+  const csv='\ufeff'+_viewerData.csvRows.map(r=>r.map(q).join(',')).join('\n');
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;a.download=_viewerData.convId+'_data.csv';
+  document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url)};
+
+$('#dataViewerClose').onclick=()=>{$('#dataViewer').style.display='none'};
 
 /* ====== WAV PARSER ====== */
 async function readWav(file){
