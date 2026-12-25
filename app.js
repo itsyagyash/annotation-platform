@@ -383,6 +383,94 @@ function wavHeader(len,rate,bits,ch){const h=new DataView(new ArrayBuffer(44)),s
 function fft(re,im,inv){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
   for(let L=2;L<=n;L<<=1){const a=(inv?2:-2)*Math.PI/L,wr=Math.cos(a),wi=Math.sin(a);for(let i=0;i<n;i+=L){let cr=1,ci=0;for(let k=0;k<L/2;k++){
     const p=i+k,q=p+L/2,tr=re[q]*cr-im[q]*ci,ti=re[q]*ci+im[q]*cr;re[q]=re[p]-tr;im[q]=im[p]-ti;re[p]+=tr;im[p]+=ti;const c=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=c}}}}
+
+/* ====== SMART AUDIO ANALYSIS ====== */
+// Frame-level energy array (dB) for combined audio — used by smart cutter
+let energy=[];
+// Compute per-frame RMS energy (dB) combining both speakers
+function computeEnergy(){
+  if(!spk[0]||!spk[1])return;
+  const h=Math.round(FR*rules.rate),n=Math.floor(total/FR);
+  energy=new Float32Array(n);
+  for(let i=0;i<n;i++){
+    let e=0,cnt=0;
+    for(const k of [0,1]){
+      const o=Math.round(pad[k]/h);
+      if(i>=o&&(i-o)<spk[k].lv.db.length){
+        // Use linear energy, not dB, for proper averaging
+        e+=Math.pow(10,spk[k].lv.db[i-o]/10);cnt++}}
+    energy[i]=cnt>0?10*Math.log10(e/cnt+1e-12):-80}
+}
+
+// Find the quietest point (minimum energy) within a time range [a,b] in seconds
+function quietestPoint(a,b){
+  const fa=Math.floor(a/FR),fb=Math.floor(b/FR);
+  let minE=Infinity,minI=fa;
+  for(let i=Math.max(0,fa);i<=Math.min(fb,energy.length-1);i++){
+    if(energy[i]<minE){minE=energy[i];minI=i}}
+  return minI*FR}
+
+// Find zero-crossing closest to time t (in seconds) within ±50ms
+function snapToZeroCrossing(t){
+  if(!spk[0]&&!spk[1])return t;
+  const sr=rules.rate,margin=Math.round(0.05*sr);// ±50ms
+  const center=Math.round(t*sr);
+  let bestDist=Infinity,bestSample=center;
+  // Check both speakers, pick closest zero-crossing
+  for(const k of [0,1]){
+    if(!spk[k])continue;
+    const x=spk[k].x,o=pad[k];
+    for(let i=Math.max(1,center-o-margin);i<Math.min(x.length-1,center-o+margin);i++){
+      if((x[i-1]>=0&&x[i]<0)||(x[i-1]<0&&x[i]>=0)){
+        const d=Math.abs(i+o-center);
+        if(d<bestDist){bestDist=d;bestSample=i+o}}}}
+  return bestSample/sr}
+
+// Smart pause detection: finds pauses with energy scoring
+// Returns array of {start, end, duration, score} sorted by score (best first)
+function smartPauses(a,b,minDur){
+  minDur=minDur||0.15; // minimum pause duration in seconds (was 10 frames = 0.2s, now 0.15s)
+  const minFrames=Math.ceil(minDur/FR);
+  const fa=Math.floor(a/FR),fb=Math.floor(b/FR);
+  const out=[];let ps=-1;
+  for(let i=fa;i<=fb;i++){
+    if(i<fb&&quiet[i]){if(ps<0)ps=i}
+    else{if(ps>=0&&i-ps>=minFrames){
+      // Calculate average energy during this pause
+      let avgE=0;for(let j=ps;j<i;j++)avgE+=energy[j]||0;avgE/=(i-ps);
+      // Score: longer pauses + quieter = better cut points
+      const dur=(i-ps)*FR;
+      // Bonus for pauses where BOTH speakers are quiet (not just one)
+      let bothQuiet=0;for(let j=ps;j<i;j++){
+        if(!voiced[0][j]&&!voiced[1][j])bothQuiet++}
+      const bothRatio=bothQuiet/(i-ps);
+      // Score formula: duration weight + quietness weight + both-speakers-quiet bonus
+      const score=dur*2 + Math.max(0,-avgE-30)*0.1 + bothRatio*3;
+      out.push({start:ps,end:i,duration:dur,energy:avgE,score})}
+      ps=-1}}
+  out.sort((a,b)=>b.score-a.score);
+  return out}
+
+// Snap a cut time to the best nearby quiet point
+function snapToQuiet(t,radius){
+  radius=radius||1.0; // ±1 second search radius
+  const a=Math.max(0,t-radius),b=Math.min(total,t+radius);
+  // First try: find a real pause nearby
+  const p=smartPauses(a,b,0.1);
+  if(p.length){
+    // Pick the pause closest to t (among top scored ones)
+    const top=p.slice(0,Math.min(5,p.length));
+    let best=top[0],bestDist=Infinity;
+    for(const pp of top){
+      const mid=(pp.start+pp.end)/2*FR;
+      const d=Math.abs(mid-t);
+      if(d<bestDist){bestDist=d;best=pp}}
+    // Cut at the quietest point within this pause
+    const qp=quietestPoint(best.start*FR,best.end*FR);
+    return snapToZeroCrossing(qp)}
+  // Fallback: just find quietest point in range
+  const qp=quietestPoint(a,b);
+  return snapToZeroCrossing(qp)}
 function highBand(x,rate){const N=4096;let all=0,hi=0;const step=Math.max(N,Math.floor(x.length/60));
   for(let s=0;s+N<=x.length;s+=step){const re=new Float64Array(N),im=new Float64Array(N);
     for(let i=0;i<N;i++)re[i]=x[s+i]*(.5-.5*Math.cos(2*Math.PI*i/(N-1)));fft(re,im);
@@ -487,6 +575,7 @@ function applyOffset(keep){
     for(let i=0;i<l.db.length&&i+o<n;i++){voiced[k][i+o]=l.db[i]>l.thr;peaks[k][i+o]=l.pk[i]}}
   for(let i=0;i<n;i++)quiet[i]=!voiced[0][i]&&!voiced[1][i];
   Object.values(urls).forEach(URL.revokeObjectURL);urls={};setSrc($('#srcSelect').value);
+  computeEnergy();
   if(!keep)autoCut()}
 $('#autoSync').onclick=()=>{if(confirm('Auto align will rebuild all cuts and clear your text. Continue?')){const d=findOffset();$('#syncMsg').className=d===null?'warn':'ok';$('#syncMsg').textContent=d===null?'Auto align failed.':'Speaker 2 is '+d.toFixed(3)+' sec late. Applied.';$('#offset').value=d===null?0:d.toFixed(3);applyOffset()}};
 $('#applyOff').onclick=()=>{if(confirm('This will rebuild all cuts. Continue?'))applyOffset()};
@@ -586,11 +675,20 @@ function drawWave(){const c=$('#wave');if(!c||!c.clientWidth||!total)return;
   const W=c.width=c.clientWidth*2,H=c.height=280,g=c.getContext('2d');
   g.scale(2,2);const w=W/2,h=H/2,n=quiet.length;
   g.fillStyle='#0f172a';g.fillRect(0,0,w,h);
+  // Draw quiet/silence regions as subtle highlight so user can see good cut zones
+  for(let x=0;x<w;x++){
+    let qCount=0,tCount=0;
+    for(let i=Math.floor(x*n/w),e=Math.floor((x+1)*n/w);i<e;i++){if(quiet[i])qCount++;tCount++}
+    if(tCount>0&&qCount/tCount>0.5){
+      g.fillStyle='rgba(52,211,153,0.08)';g.fillRect(x,0,1,h)}} // subtle green tint for quiet zones
+  // Draw waveforms
   for(const k of [0,1]){g.fillStyle=k?'#fb923c':'#60a5fa';const mid=h/4+k*h/2;
     let mx=0;for(let i=0;i<n;i++)if(peaks[k][i]>mx)mx=peaks[k][i];if(mx<.01)mx=1;
     for(let x=0;x<w;x++){let m=0;for(let i=Math.floor(x*n/w),e=Math.floor((x+1)*n/w);i<e;i++)if(peaks[k][i]>m)m=peaks[k][i];
       const s=m/mx;g.fillRect(x,mid-s*h/4,1,Math.max(1,s*h/2))}}
+  // Draw cut lines — green for quiet cuts, yellow for speech cuts
   segs.forEach((s,i)=>{if(!i)return;g.fillStyle=inSpeech(i)?'#fbbf24':'#34d399';g.fillRect(s.start/total*w-1,0,3,h)});
+  // Playhead
   g.fillStyle='#fff';g.fillRect(au.currentTime/total*w,0,2,h)}
 
 let drag=-1;
@@ -598,7 +696,12 @@ function waveAt(e){const r=$('#wave').getBoundingClientRect();return Math.max(0,
 $('#wave').onpointerdown=e=>{if(!total)return;const t=waveAt(e),tol=total*10/$('#wave').clientWidth;
   drag=segs.findIndex((s,i)=>i&&Math.abs(s.start-t)<tol);if(drag<0)au.currentTime=t;else $('#wave').setPointerCapture(e.pointerId);drawWave()};
 $('#wave').onpointermove=e=>{if(drag<1)return;segs[drag].start=Math.max(segs[drag-1].start+1,Math.min(end(drag)-1,waveAt(e)));segs[drag].checked=false;drawWave()};
-$('#wave').onpointerup=$('#wave').onpointercancel=()=>{if(drag>0){drag=-1;saveLocal();renderAnnotate()}};
+$('#wave').onpointerup=$('#wave').onpointercancel=()=>{if(drag>0){
+  // Smart snap: when user releases drag, snap to nearest quiet point
+  const t=segs[drag].start;
+  const snapped=snapToQuiet(t,0.5); // ±0.5s snap radius
+  segs[drag].start=Math.max(segs[drag-1].start+0.5,Math.min(end(drag)-0.5,snapped));
+  drag=-1;saveLocal();renderAnnotate()}};
 
 function tick(){if(stopAt!==null&&au.currentTime>=stopAt){au.pause();stopAt=null}
   $('#timeDisplay').textContent=`${T(au.currentTime)} / ${T(total)}`;
@@ -610,18 +713,53 @@ $('#backBtn').onclick=()=>{au.currentTime=Math.max(0,au.currentTime-2)};
 
 /* ====== CUTS ====== */
 const blank=start=>({start,checked:false,spk:[{emo:'',text:'',norm:''},{emo:'',text:'',norm:''}]});
+// Legacy pauses function (kept for compatibility)
 function pauses(a,b){const out=[];let s=-1;for(let i=Math.floor(a/FR);i<=Math.floor(b/FR);i++){
   if(i<Math.floor(b/FR)&&quiet[i]){if(s<0)s=i}else{if(s>=0&&i-s>=10)out.push([s,i]);s=-1}}return out}
-function autoCut(){segs=[blank(0)];let s=0;while(total-s>=rules.maxSeg){const max=rules.maxSeg-1;
-  let r=pauses(s+rules.targetMin,s+max);if(!r.length)r=pauses(s+5,s+rules.targetMin).slice(-1);
-  s=r.length?(([a,b])=>(a+b)/2*FR)(r.reduce((m,p)=>p[1]-p[0]>m[1]-m[0]?p:m)):s+max;segs.push(blank(s))}cur=0;saveLocal()}
+
+function autoCut(){
+  segs=[blank(0)];let s=0;
+  while(total-s>=rules.maxSeg){
+    const max=rules.maxSeg-1; // 39s
+    // Strategy 1: Find best pause in ideal range (targetMin to maxSeg) = 30-40s
+    let p=smartPauses(s+rules.targetMin,s+max,0.12);
+    // Strategy 2: Try slightly earlier range (20s to targetMin) if nothing good found
+    if(!p.length) p=smartPauses(s+20,s+rules.targetMin,0.12);
+    // Strategy 3: Try even earlier (10s to 20s) — short segments but clean cuts
+    if(!p.length) p=smartPauses(s+10,s+20,0.1);
+    // Strategy 4: Relax pause requirements — look for ANY quiet moment in full range
+    if(!p.length) p=smartPauses(s+5,s+max,0.08);
+
+    if(p.length){
+      // Pick the best-scored pause
+      const best=p[0];
+      // Cut at the quietest point within the pause, then snap to zero-crossing
+      const cutTime=quietestPoint(best.start*FR,best.end*FR);
+      s=snapToZeroCrossing(cutTime);
+    }else{
+      // No pause found at all — hard cut at max, but try to find quietest point
+      const cutTime=quietestPoint(s+max-2,s+max);
+      s=snapToZeroCrossing(cutTime);
+    }
+    segs.push(blank(s));
+  }
+  cur=0;saveLocal()}
 const end=i=>i+1<segs.length?segs[i+1].start:total,len=i=>end(i)-segs[i].start;
-const inSpeech=i=>{const f=Math.round(segs[i].start/FR);return!(quiet[f-2]&&quiet[f]&&quiet[f+2])};
+const inSpeech=i=>{
+  const f=Math.round(segs[i].start/FR);
+  // Check a wider window (±5 frames = ±100ms) for more accurate speech detection
+  let qCount=0;
+  for(let j=Math.max(0,f-5);j<=Math.min(quiet.length-1,f+5);j++){if(quiet[j])qCount++}
+  return qCount<7; // If less than 7 out of 11 frames are quiet, it's in speech
+};
 function addCut(t){if(!segs.length||segs.some(s=>Math.abs(s.start-t)<1)||t>total-1)return;segs.push(blank(t));segs.sort((a,b)=>a.start-b.start);saveLocal();renderAnnotate()}
 function removeCut(i){if(i<1)return;const a=segs[i-1],b=segs[i];for(const k of [0,1]){for(const f of ['text','norm'])a.spk[k][f]=[a.spk[k][f],b.spk[k][f]].filter(Boolean).join(' ');a.spk[k].emo||=b.spk[k].emo}
   segs.splice(i,1);cur=Math.min(cur,segs.length-1);saveLocal();renderAnnotate()}
 $('#autoCutBtn').onclick=()=>{if(spk[0]&&spk[1]&&confirm('Auto Cut will rebuild all segments and clear text. Continue?')){autoCut();renderAnnotate()}};
-$('#cutHereBtn').onclick=()=>addCut(au.currentTime);
+$('#cutHereBtn').onclick=()=>{
+  // Smart cut: snap to nearest quiet point within ±0.5s of playhead
+  const snapped=snapToQuiet(au.currentTime,0.5);
+  addCut(snapped)};
 $('#delCutBtn').onclick=()=>{let i=segs.length-1;while(i>0&&segs[i].start>au.currentTime)i--;removeCut(i)};
 
 function playSeg(){if(!segs.length)return;if(!au.paused){au.pause();return}const s=segs[cur].start,e=end(cur);
