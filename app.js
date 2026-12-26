@@ -477,18 +477,116 @@ function highBand(x,rate){const N=4096;let all=0,hi=0;const step=Math.max(N,Math
     for(let k=1;k<N/2;k++){const p=re[k]**2+im[k]**2;all+=p;if(k*rate/N>10000)hi+=p}}
   return 10*Math.log10((hi+1e-20)/(all+1e-20))}
 function findOffset(){
-  const q=Math.max(1,Math.round(spk[0].rate/8000)),sr=spk[0].rate/q;
-  const dec=(x,s,n)=>{const y=new Float64Array(n);for(let i=0;i<n;i++){let a=0;for(let k=0;k<q;k++)a+=x[s+i*q+k]||0;y[i]=a/q}return y};
-  const len=Math.min(spk[0].n,spk[1].n),win=Math.min(Math.floor(30*sr),Math.floor(len/q)),res=[];
-  for(const pos of [0,.25,.5,.75,1]){const s=Math.floor(pos*(len-win*q));const a=dec(spk[0].x,s,win),b=dec(spk[1].x,s,win);
-    let N=1;while(N<2*win)N*=2;const ar=new Float64Array(N),ai=new Float64Array(N),br=new Float64Array(N),bi=new Float64Array(N);ar.set(a);br.set(b);
-    let ea=0,eb=0;for(let i=0;i<win;i++){ea+=a[i]*a[i];eb+=b[i]*b[i]}
-    fft(ar,ai);fft(br,bi);for(let i=0;i<N;i++){const r=ar[i]*br[i]+ai[i]*bi[i],m=ai[i]*br[i]-ar[i]*bi[i];ar[i]=r;ai[i]=m}fft(ar,ai,true);
-    let best=0,lag=0;const M=Math.min(Math.floor(10*sr),win-1);for(let l=-M;l<=M;l++){const c=Math.abs(ar[(l+N)%N]);if(c>best){best=c;lag=l}}
-    res.push({d:lag/sr,score:best/N/(Math.sqrt(ea*eb)+1e-12)})}
-  const good=res.filter(r=>r.score>.1).map(r=>r.d).sort((a,b)=>a-b);
-  if(good.length<3)return null;const med=good[good.length>>1];
-  return good.filter(d=>Math.abs(d-med)<.05).length>=3?med:null}
+  // === SMART OFFSET DETECTION ===
+  // Uses energy envelope cross-correlation (like Premiere Pro) instead of raw waveform.
+  // Energy envelopes are much more robust — they match the loudness pattern
+  // rather than individual samples, so background noise doesn't confuse them.
+
+  const sr=rules.rate;
+  const h=Math.round(FR*sr); // frame size in samples (0.02s = 960 samples at 48kHz)
+
+  // Step 1: Build energy envelopes (RMS per frame) for both speakers
+  const n0=spk[0].lv.db.length, n1=spk[1].lv.db.length;
+  const env0=new Float64Array(n0), env1=new Float64Array(n1);
+  for(let i=0;i<n0;i++) env0[i]=Math.pow(10,spk[0].lv.db[i]/20); // linear RMS
+  for(let i=0;i<n1;i++) env1[i]=Math.pow(10,spk[1].lv.db[i]/20);
+
+  // Step 2: Normalize envelopes (zero mean, unit variance)
+  const normalize=arr=>{
+    let m=0;for(let i=0;i<arr.length;i++)m+=arr[i];m/=arr.length;
+    let v=0;for(let i=0;i<arr.length;i++){arr[i]-=m;v+=arr[i]*arr[i]}
+    v=Math.sqrt(v/arr.length)||1;
+    for(let i=0;i<arr.length;i++)arr[i]/=v};
+  normalize(env0);normalize(env1);
+
+  // Step 3: Cross-correlate using FFT on multiple overlapping windows
+  const maxLagFrames=Math.floor(30/FR); // search ±30 seconds
+  const results=[];
+
+  // Try multiple windows across the audio for robustness
+  const minLen=Math.min(n0,n1);
+  const winSize=Math.min(Math.floor(45/FR),Math.floor(minLen*0.8)); // 45s or 80% of shorter
+  if(winSize<Math.floor(5/FR))return null; // too short to analyze
+
+  const positions=[0, 0.2, 0.4, 0.6, 0.8];
+  for(const pos of positions){
+    const s=Math.floor(pos*(minLen-winSize));
+    if(s<0||s+winSize>n0||s+winSize>n1)continue;
+
+    // Extract windows
+    const a=env0.slice(s,s+winSize);
+    const b=env1.slice(s,s+winSize);
+
+    // FFT cross-correlation
+    let N=1;while(N<2*winSize)N*=2;
+    const ar=new Float64Array(N),ai=new Float64Array(N);
+    const br=new Float64Array(N),bi=new Float64Array(N);
+    ar.set(a);br.set(b);
+
+    let ea=0,eb=0;
+    for(let i=0;i<winSize;i++){ea+=a[i]*a[i];eb+=b[i]*b[i]}
+
+    fft(ar,ai);fft(br,bi);
+    for(let i=0;i<N;i++){
+      const r=ar[i]*br[i]+ai[i]*bi[i];
+      const m=ai[i]*br[i]-ar[i]*bi[i];
+      ar[i]=r;ai[i]=m}
+    fft(ar,ai,true);
+
+    // Find peak in valid lag range
+    let best=0,lag=0;
+    const M=Math.min(maxLagFrames,winSize-1);
+    for(let l=-M;l<=M;l++){
+      const c=ar[(l+N)%N]/N;
+      if(c>best){best=c;lag=l}}
+
+    const norm=Math.sqrt(ea*eb)+1e-12;
+    const score=best*N/norm; // normalized correlation coefficient (0-1)
+    results.push({d:lag*FR, score, lag})
+  }
+
+  if(results.length<2)return null;
+
+  // Step 4: Cluster results — find the most agreed-upon offset
+  // Sort by score descending
+  results.sort((a,b)=>b.score-a.score);
+
+  // Take top results with score > 0.15 (stricter threshold)
+  const good=results.filter(r=>r.score>0.15);
+  if(good.length<2)return null;
+
+  // Find the offset that most results agree on (within ±100ms)
+  let bestCluster=[],bestCount=0;
+  for(const r of good){
+    const cluster=good.filter(g=>Math.abs(g.d-r.d)<0.1);
+    if(cluster.length>bestCount){bestCount=cluster.length;bestCluster=cluster}}
+
+  if(bestCluster.length<2)return null;
+
+  // Average the cluster
+  let avg=0;for(const r of bestCluster)avg+=r.d;avg/=bestCluster.length;
+
+  // Step 5: If offset is very small (< 30ms), recordings are likely from same device
+  // RØDE Reporter records both tracks simultaneously — offset should be ~0
+  if(Math.abs(avg)<0.03)return 0;
+
+  // Step 6: Fine-tune at sample level using raw waveform near the found offset
+  // This gives sub-frame precision
+  const coarseOffset=Math.round(avg*sr);
+  const searchRange=Math.round(0.05*sr); // ±50ms fine search
+  const fineLen=Math.min(Math.round(5*sr),spk[0].n-Math.abs(coarseOffset)-searchRange,spk[1].n-Math.abs(coarseOffset)-searchRange);
+  if(fineLen>sr){ // only if we have at least 1 second
+    let bestCorr=-Infinity,bestFine=coarseOffset;
+    for(let d=coarseOffset-searchRange;d<=coarseOffset+searchRange;d++){
+      let corr=0;const o0=d>0?0:-d, o1=d>0?d:0;
+      const count=Math.min(fineLen,spk[0].n-o0,spk[1].n-o1);
+      if(count<sr)continue;
+      // Sample every 6th sample for speed (at 48kHz this is 8kHz effective)
+      for(let i=0;i<count;i+=6)corr+=spk[0].x[o0+i]*spk[1].x[o1+i];
+      if(corr>bestCorr){bestCorr=corr;bestFine=d}}
+    return bestFine/sr}
+
+  return avg}
 const pct=(a,p)=>{const s=Float32Array.from(a).sort();return s[Math.floor(p*(s.length-1))]};
 function levels(x){const h=Math.round(FR*rules.rate),n=Math.floor(x.length/h),db=new Float32Array(n),pk=new Float32Array(n);let clip=0;
   for(let i=0;i<n;i++){let e=0,m=0;for(let k=i*h;k<(i+1)*h;k++){const v=x[k];e+=v*v;const a=Math.abs(v);if(a>m)m=a;if(a>=.999)clip++}db[i]=10*Math.log10(e/h+1e-12);pk[i]=m}
@@ -562,9 +660,18 @@ function resetAudio(){segs=[];total=0;au.pause();au.removeAttribute('src');Objec
 function onBothLoaded(){
   updateUploadSteps(1);
   $('#syncCard').style.display='';$('#detailsCard').style.display='';$('#uploadActions').style.display='';
-  const d=findOffset();$('#syncMsg').className=d===null?'warn':'ok';
-  $('#syncMsg').textContent=d===null?'Auto align failed. Listen for the clap and set offset manually, or leave at 0.':'Speaker 2 starts '+d.toFixed(3)+' seconds later. Applied.';
-  $('#offset').value=d===null?0:d.toFixed(3);applyOffset();
+  const d=findOffset();
+  if(d===null){
+    $('#syncMsg').className='warn';
+    $('#syncMsg').textContent='Auto align failed. Listen and set offset manually, or leave at 0 if both recordings started together (e.g. RØDE Reporter).';
+  }else if(d===0||Math.abs(d)<0.03){
+    $('#syncMsg').className='ok';
+    $('#syncMsg').textContent='✓ Recordings are already in sync (same device / RØDE Reporter). No offset needed.';
+  }else{
+    $('#syncMsg').className='ok';
+    $('#syncMsg').textContent='✓ Speaker 2 starts '+d.toFixed(3)+' seconds '+(d>0?'later':'earlier')+'. Auto-aligned. If it sounds wrong, adjust manually.';
+  }
+  $('#offset').value=d===null?0:(d||0).toFixed(3);applyOffset();
   updateUploadSteps(2);}
 
 function applyOffset(keep){
@@ -577,7 +684,12 @@ function applyOffset(keep){
   Object.values(urls).forEach(URL.revokeObjectURL);urls={};setSrc($('#srcSelect').value);
   computeEnergy();
   if(!keep)autoCut()}
-$('#autoSync').onclick=()=>{if(confirm('Auto align will rebuild all cuts and clear your text. Continue?')){const d=findOffset();$('#syncMsg').className=d===null?'warn':'ok';$('#syncMsg').textContent=d===null?'Auto align failed.':'Speaker 2 is '+d.toFixed(3)+' sec late. Applied.';$('#offset').value=d===null?0:d.toFixed(3);applyOffset()}};
+$('#autoSync').onclick=()=>{if(confirm('Auto align will rebuild all cuts and clear your text. Continue?')){
+  const d=findOffset();
+  if(d===null){$('#syncMsg').className='warn';$('#syncMsg').textContent='Auto align failed. Set offset manually.'}
+  else if(Math.abs(d)<0.03){$('#syncMsg').className='ok';$('#syncMsg').textContent='✓ Already in sync — no offset needed.'}
+  else{$('#syncMsg').className='ok';$('#syncMsg').textContent='✓ Speaker 2 is '+d.toFixed(3)+' sec '+(d>0?'late':'early')+'. Applied.'}
+  $('#offset').value=(d||0).toFixed(3);applyOffset()}};
 $('#applyOff').onclick=()=>{if(confirm('This will rebuild all cuts. Continue?'))applyOffset()};
 
 /* ====== UPLOAD TO DRIVE ====== */
@@ -665,7 +777,23 @@ function setupAnnotateWorkspace(){
 /* ====== WAVEFORM & PLAYBACK ====== */
 function setSrc(v){if(!spk[0]||!spk[1])return;const t=au.currentTime,playing=!au.paused;
   if(!urls[v]){const n=Math.round(total*rules.rate),out=new Int16Array(n);
-    for(const k of [0,1]){if(v!=='mix'&&+v!==k)continue;const x=spk[k].x,o=pad[k];for(let i=0;i<x.length;i++){const s=out[i+o]+x[i]*32767;out[i+o]=s>32767?32767:s<-32768?-32768:s}}
+    if(v==='mix'){
+      // Smart mix: scale both speakers to prevent clipping and overlap distortion
+      // Find peak levels to normalize
+      let peak0=0,peak1=0;
+      for(let i=0;i<spk[0].x.length;i++){const a=Math.abs(spk[0].x[i]);if(a>peak0)peak0=a}
+      for(let i=0;i<spk[1].x.length;i++){const a=Math.abs(spk[1].x[i]);if(a>peak1)peak1=a}
+      // Scale factor: each speaker gets 0.65x to leave headroom for overlap
+      const g0=peak0>0?0.65/peak0:0.65, g1=peak1>0?0.65/peak1:0.65;
+      for(const k of [0,1]){
+        const x=spk[k].x,o=pad[k],g=k?g1:g0;
+        for(let i=0;i<x.length;i++){
+          const s=out[i+o]+x[i]*g*32767;
+          out[i+o]=s>32767?32767:s<-32768?-32768:Math.round(s)}}
+    }else{
+      // Single speaker — full volume
+      const k=+v,x=spk[k].x,o=pad[k];
+      for(let i=0;i<x.length;i++){out[i+o]=Math.round(x[i]*32767)}}
     urls[v]=URL.createObjectURL(new Blob([wavHeader(n*2,rules.rate,16,1),out],{type:'audio/wav'}))}
   au.src=urls[v];au.currentTime=t||0;au.playbackRate=+$('#rateSelect').value;if(playing)au.play()}
 $('#srcSelect').onchange=e=>setSrc(e.target.value);
