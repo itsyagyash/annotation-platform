@@ -1346,6 +1346,17 @@ $('#exportExcelBtn').onclick=async()=>{
   }catch(e){$('#exportMsg').textContent='Error: '+e.message;$('#exportMsg').className='bad'}
   $('#exportExcelBtn').disabled=false};
 
+/* ====== FIX COLUMN SHIFT (one-time migration) ====== */
+$('#fixColumnBtn').onclick=async()=>{
+  const code=$('#fixAdmin').value.trim();
+  if(!code){$('#fixMsg').textContent='Admin code daalo pehle';$('#fixMsg').style.color='#e74c3c';return}
+  $('#fixColumnBtn').disabled=true;$('#fixMsg').textContent='Fixing data... wait karo...';$('#fixMsg').style.color='#2563eb';
+  try{
+    const r=await api({action:'fixColumnShift',admin:code});
+    $('#fixMsg').textContent=`✅ Done! ${r.fixed||0} rows fixed out of ${r.total||0} total.`;$('#fixMsg').style.color='#16a34a';
+  }catch(e){$('#fixMsg').textContent='❌ Error: '+e.message;$('#fixMsg').style.color='#e74c3c'}
+  $('#fixColumnBtn').disabled=false};
+
 $('#loadFoldersBtn').onclick=async()=>{
   const code=$('#folderAdmin').value.trim();
   if(!code){$('#driveFoldersList').innerHTML='<div class="bad">Enter admin code</div>';return}
